@@ -1,0 +1,29 @@
+{
+  "pwd_file": "../PWD.txt",
+  "open_datetime": "2026-11-28 22:00:00",
+  "fallback_other_courts": true,
+  "fallback_other_times": true,
+  "repeat_after_payment": true,
+  "retry_interval_sec": 0.35,
+  "max_sets": 10,
+  "targets": [
+    {
+      "enabled": true,
+      "court_id": "1",
+      "court_name": "대화코트",
+      "target_month": "2026-12",
+      "target_days": [5, 6, 12, 13],
+      "time_priorities": ["06:00", "08:00", "10:00"],
+      "court_priorities": ["1", "2", "3", "4"]
+    },
+    {
+      "enabled": false,
+      "court_id": "3",
+      "court_name": "성라코트",
+      "target_month": "2026-12",
+      "target_days": [5, 6],
+      "time_priorities": ["08:00", "10:00"],
+      "court_priorities": ["1", "2", "3"]
+    }
+  ]
+}

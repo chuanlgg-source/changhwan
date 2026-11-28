@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.GoyangTennisAuto" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="android:statusBarColor">#111827</item>
+    </style>
+</resources>
