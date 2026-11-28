@@ -105,6 +105,11 @@
     let state = loadState();
     let countdownTimer = null;
     let actionTimer = null;
+    let isNavigating = false;
+
+    window.addEventListener('beforeunload', () => {
+        isNavigating = true;
+    });
 
     // -------------------------------------------------------------------------
     // 유틸리티 & 알림
@@ -489,7 +494,7 @@
     // 5. 메인 자동화 루프
     // -------------------------------------------------------------------------
     async function runAutomationStep() {
-        if (!state.running) return;
+        if (!state.running || isNavigating) return;
 
         // 0) 열려있는 팝업 먼저 닫기
         closeAllPopups();
@@ -693,7 +698,8 @@
 
         logMsg(`슬롯 선택: ${targetDateStr} ${chosenSlot.timeKey} ${chosenSlot.courtNo}번 코트`);
         chosenSlot.clickTarget.click();
-        await sleep(160);
+        chosenSlot.clickTarget.dispatchEvent(new Event('change', { bubbles: true }));
+        await sleep(180);
 
         const clickSwal = checkAndDismissSwal();
         if (clickSwal) {
@@ -709,28 +715,46 @@
             return;
         }
 
+        lastNativeAlert = '';
         const reserveBtn = findReserveSubmitButton();
         if (reserveBtn) {
-            logMsg('예약합니다 버튼 클릭!');
-            lastNativeAlert = '';
+            logMsg('예약하기 버튼 클릭 -> 주문/결제 이동 대기 중...');
             reserveBtn.click();
-            await sleep(450);
+        } else if (typeof window.utils?.confirm === 'function') {
+            logMsg('예약 전송(utils.confirm) 호출 -> 주문/결제 이동 대기 중...');
+            window.utils.confirm();
+        } else {
+            logMsg('"예약하기" 버튼을 찾지 못했습니다.');
+            scheduleNextStep(500);
+            return;
+        }
 
-            const afterSwal = checkAndDismissSwal();
-            const alertText = afterSwal || lastNativeAlert;
-            if (alertText && (alertText.includes('진행중') || alertText.includes('불가') || alertText.includes('이미'))) {
-                logMsg(`예약 경합 발생(${alertText}) -> 다음 슬롯 시도`);
+        // 폼 제출 및 주문/결제 페이지 전환을 충분히 대기 (최대 2.4초 동안 200ms 간격으로 오류창 감시)
+        for (let w = 0; w < 12; w++) {
+            await sleep(200);
+            if (isNavigating) return;
+
+            const errMsg = checkAndDismissSwal() || lastNativeAlert;
+            if (errMsg) {
+                logMsg(`예약 불가/경합(${errMsg}) -> 다음 슬롯 시도`);
                 scheduleNextStep(180);
                 return;
             }
-        } else if (typeof window.utils?.confirm === 'function') {
-            logMsg('예약 전송(utils.confirm) 호출!');
-            window.utils.confirm();
-        } else {
-            logMsg('"예약합니다" 버튼을 찾지 못했습니다.');
+            if (isOrderCheckoutPage(window.location.pathname) || isPaymentPage(window.location.pathname)) {
+                scheduleNextStep(100);
+                return;
+            }
         }
 
-        scheduleNextStep(450);
+        // 버튼 클릭만으로 submit되지 않은 경우 utils.confirm 재시도
+        if (!isNavigating && typeof window.utils?.confirm === 'function') {
+            logMsg('폼 제출 재확인(utils.confirm)...');
+            window.utils.confirm();
+            await sleep(1500);
+            if (isNavigating) return;
+        }
+
+        scheduleNextStep(600);
     }
 
     function pickBestSlot(dateStr, grid, currentSet) {
@@ -943,46 +967,49 @@
                     </label>
                     <button id="gyt-close-pop" class="gyt-btn gyt-btn-secondary">팝업닫기</button>
                 </div>
-                <div class="gyt-row" style="background:#1f2937;padding:5px 7px;border-radius:6px;border:1px solid #374151;">
-                    <div class="gyt-col" style="flex:1.4;">
-                        <span class="gyt-label">예약 목표 세트 (최대 10세트)</span>
-                        <select id="gyt-set-idx">
-                            ${Array.from({ length: MAX_TARGET_SETS }, (_, i) => `<option value="${i}">세트 ${i + 1}</option>`).join('')}
-                        </select>
-                    </div>
-                    <label style="display:flex;align-items:center;gap:4px;margin-top:14px;font-size:11px;">
-                        <input id="gyt-set-enabled" type="checkbox"> 사용
-                    </label>
-                </div>
-                <div class="gyt-row">
-                    <div class="gyt-col">
-                        <span class="gyt-label">코트 선택</span>
-                        <select id="gyt-court">
-                            ${COURTS.map((c) => `<option value="${c.id}">${c.name}</option>`).join('')}
-                        </select>
-                    </div>
-                    <div class="gyt-col">
-                        <span class="gyt-label">예약 월</span>
-                        <input id="gyt-month" type="month">
-                    </div>
-                </div>
                 <div class="gyt-col">
-                    <span class="gyt-label">오픈 일시 (비우면 즉시 실행)</span>
+                    <span class="gyt-label">⏰ 자동예약 오픈(실행) 일시 (비우면 즉시 실행)</span>
                     <input id="gyt-open-dt" type="datetime-local" step="1">
                 </div>
-                <div class="gyt-col">
-                    <span class="gyt-label">목표 일자 (우선순위, 쉼표 구분)</span>
-                    <input id="gyt-days" type="text" placeholder="예: 5, 6, 12, 13">
-                </div>
-                <div class="gyt-row">
-                    <div class="gyt-col">
-                        <span class="gyt-label">시간 우선순위</span>
-                        <input id="gyt-times" type="text" placeholder="06:00, 08:00, 10:00">
+                <div style="background:#1f2937;padding:7px 8px;border-radius:8px;border:1px solid #374151;display:flex;flex-direction:column;gap:6px;">
+                    <div class="gyt-row">
+                        <div class="gyt-col" style="flex:1.4;">
+                            <span class="gyt-label">예약 목표 세트 (최대 10세트)</span>
+                            <select id="gyt-set-idx">
+                                ${Array.from({ length: MAX_TARGET_SETS }, (_, i) => `<option value="${i}">세트 ${i + 1}</option>`).join('')}
+                            </select>
+                        </div>
+                        <label style="display:flex;align-items:center;gap:4px;margin-top:14px;font-size:11px;">
+                            <input id="gyt-set-enabled" type="checkbox"> 사용
+                        </label>
+                    </div>
+                    <div class="gyt-row">
+                        <div class="gyt-col">
+                            <span class="gyt-label">1) 코트명</span>
+                            <select id="gyt-court">
+                                ${COURTS.map((c) => `<option value="${c.id}">${c.name}</option>`).join('')}
+                            </select>
+                        </div>
+                        <div class="gyt-col">
+                            <span class="gyt-label">2) 예약 월</span>
+                            <input id="gyt-month" type="month">
+                        </div>
                     </div>
                     <div class="gyt-col">
-                        <span class="gyt-label">코트번호 우선순위</span>
-                        <input id="gyt-courts" type="text" placeholder="1, 2, 3, 4">
+                        <span class="gyt-label">3) 예약 일(날짜, 쉼표 구분 우선순위)</span>
+                        <input id="gyt-days" type="text" placeholder="예: 5, 6, 12, 13">
                     </div>
+                    <div class="gyt-row">
+                        <div class="gyt-col">
+                            <span class="gyt-label">4) 예약 시(시간 우선순위)</span>
+                            <input id="gyt-times" type="text" placeholder="06:00, 08:00, 10:00">
+                        </div>
+                        <div class="gyt-col">
+                            <span class="gyt-label">5) 코트번호 우선순위</span>
+                            <input id="gyt-courts" type="text" placeholder="1, 2, 3, 4">
+                        </div>
+                    </div>
+                    <div id="gyt-sets-summary" style="font-size:10px;color:#9ca3af;line-height:1.35;"></div>
                 </div>
                 <div class="gyt-row" style="flex-wrap:wrap;gap:8px;font-size:11px;">
                     <label><input id="gyt-fb-court" type="checkbox"> 다른코트 순차</label>
@@ -1002,6 +1029,24 @@
 
         const $ = (id) => document.getElementById(id);
 
+        const renderSetsSummary = () => {
+            const sumEl = $('gyt-sets-summary');
+            if (!sumEl) return;
+            const active = (config.targetSets || [])
+                .map((s, idx) => ({ s, idx }))
+                .filter(({ s }) => s.enabled);
+            if (active.length === 0) {
+                sumEl.textContent = '활성 세트 없음 (위 "사용" 체크 필요)';
+                return;
+            }
+            sumEl.textContent = active
+                .map(({ s, idx }) => {
+                    const cName = COURTS.find((c) => c.id === String(s.courtId))?.name || `코트${s.courtId}`;
+                    return `세트${idx + 1}: ${cName} / ${s.targetMonth || '-'} / ${s.targetDays || '-'}일 / ${s.timePriorities || '-'} / ${s.courtPriorities || '-'}번`;
+                })
+                .join(' | ');
+        };
+
         const loadSetToInputs = (idx) => {
             const s = config.targetSets[idx] || config.targetSets[0];
             $('gyt-set-idx').value = String(idx);
@@ -1011,6 +1056,7 @@
             $('gyt-days').value = s.targetDays || '';
             $('gyt-times').value = s.timePriorities || '06:00, 08:00, 10:00';
             $('gyt-courts').value = s.courtPriorities || '1, 2, 3, 4';
+            renderSetsSummary();
         };
 
         $('gyt-id').value = config.userId;
@@ -1039,6 +1085,7 @@
                 courtPriorities: $('gyt-courts').value,
             };
             saveConfig(config);
+            renderSetsSummary();
         };
 
         $('gyt-set-idx').addEventListener('change', () => {
@@ -1051,6 +1098,7 @@
         ['gyt-id', 'gyt-pw', 'gyt-set-enabled', 'gyt-court', 'gyt-month', 'gyt-open-dt', 'gyt-days', 'gyt-times', 'gyt-courts',
             'gyt-fb-court', 'gyt-fb-time', 'gyt-repeat'].forEach((id) => {
             $(id).addEventListener('change', syncConfigFromInputs);
+            $(id).addEventListener('input', syncConfigFromInputs);
         });
 
         $('gyt-pwd-file').addEventListener('change', async (e) => {
