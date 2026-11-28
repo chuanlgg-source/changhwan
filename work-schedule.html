@@ -1,0 +1,1247 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>개인일정 캘린더</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500&family=Noto+Sans+KR:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Noto Sans KR', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #F7FAF7;
+      color: #181C1B;
+      -webkit-font-smoothing: antialiased;
+    }
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    .font-headline { font-family: 'Space Grotesk', 'Noto Sans KR', sans-serif; }
+    .num-font { font-family: 'Fira Code', monospace; font-variant-numeric: tabular-nums; }
+    .cal-cell {
+      min-height: 108px;
+      transition: background-color 120ms ease-out, border-color 120ms ease-out;
+    }
+    .cal-cell:hover {
+      background-color: #F1F4F1;
+    }
+    .cal-cell.today {
+      background-color: #CFE9D8;
+      background-color: rgba(207, 233, 216, 0.35);
+      box-shadow: inset 0 0 0 2px #0F5238;
+    }
+    @media (max-width: 640px) {
+      .cal-cell { min-height: 76px; }
+    }
+  </style>
+</head>
+<body class="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto">
+
+  <!-- Header & Year/Month Controls -->
+  <header class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-6 pb-4 border-b border-[#BFC9C1]">
+    <div>
+      <div class="flex flex-wrap items-center gap-2 mb-1.5">
+        <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#CFE9D8] text-[#1F352A] text-[11px] font-bold">
+          <span class="material-symbols-outlined text-[13px]" aria-hidden="true">calendar_month</span>
+          <span>PERSONAL SCHEDULE</span>
+        </div>
+        <span id="sync-status-badge" class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#F1F4F1] border border-[#BFC9C1] text-[#404943] text-[11px] font-bold">
+          동기화 확인 중...
+        </span>
+        <button type="button" onclick="syncSchedulesFromSupabase(true)" title="클라우드와 수동 동기화"
+          class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white hover:bg-[#F1F4F1] border border-[#BFC9C1] text-[11px] font-bold text-[#0F5238] cursor-pointer transition">
+          <span class="material-symbols-outlined text-[13px]" aria-hidden="true">refresh</span>
+          <span>새로고침</span>
+        </button>
+        <button type="button" id="btn-gcal-connect" onclick="handleGcalButtonClick()"
+          class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#CFE9D8] hover:bg-[#BDE0C9] border border-[#BFC9C1] text-[11px] font-bold text-[#1F352A] cursor-pointer transition">
+          <span class="material-symbols-outlined text-[13px]" aria-hidden="true">event_available</span>
+          <span id="gcal-btn-label">Google 캘린더 연결</span>
+        </button>
+        <button type="button" id="btn-gcal-disconnect" onclick="disconnectGoogleCalendar()"
+          class="hidden inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white hover:bg-[#FFDAD6] border border-[#BFC9C1] text-[11px] font-bold text-[#BA1A1A] cursor-pointer transition">
+          <span>연결 해제</span>
+        </button>
+        <button type="button" onclick="openGcalConfigModal()" title="Google Apps Script 웹앱 URL 설정"
+          class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white hover:bg-[#F1F4F1] border border-[#BFC9C1] text-[11px] font-bold text-[#404943] cursor-pointer transition">
+          <span class="material-symbols-outlined text-[13px]" aria-hidden="true">link</span>
+          <span>연동 설정</span>
+        </button>
+      </div>
+      <h1 class="text-2xl font-bold font-headline text-[#181C1B] tracking-tight">
+        개인일정 캘린더
+      </h1>
+      <p class="text-xs text-[#404943] mt-0.5">
+        날짜를 클릭하면 팝업창에서 업무유형 · 시간 · 비고내용을 기록하고 통합 대시보드와 실시간 연동됩니다.
+      </p>
+    </div>
+
+    <!-- Year & Month Selector -->
+    <div class="flex flex-wrap items-center gap-2">
+      <button onclick="moveMonth(-1)" class="px-3 py-2 bg-white hover:bg-[#F1F4F1] border border-[#BFC9C1] rounded-lg text-xs font-bold text-[#181C1B] cursor-pointer transition">
+        ◀ 이전달
+      </button>
+
+      <div class="flex items-center gap-1.5 bg-white border border-[#BFC9C1] rounded-lg px-2.5 py-1.5">
+        <select id="select-year" onchange="onYearMonthChange()" class="text-xs font-bold text-[#0F5238] bg-transparent focus:outline-none cursor-pointer num-font">
+        </select>
+        <span class="text-xs text-[#707973]">년</span>
+        <select id="select-month" onchange="onYearMonthChange()" class="text-xs font-bold text-[#0F5238] bg-transparent focus:outline-none cursor-pointer num-font ml-1">
+        </select>
+        <span class="text-xs text-[#707973]">월</span>
+      </div>
+
+      <button onclick="moveMonth(1)" class="px-3 py-2 bg-white hover:bg-[#F1F4F1] border border-[#BFC9C1] rounded-lg text-xs font-bold text-[#181C1B] cursor-pointer transition">
+        다음달 ▶
+      </button>
+
+      <button onclick="goToday()" class="px-3.5 py-2 bg-[#0F5238] hover:bg-[#2D6A4F] text-white rounded-lg text-xs font-bold cursor-pointer transition">
+        오늘
+      </button>
+    </div>
+  </header>
+
+  <!-- Month Summary Stats -->
+  <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
+    <div class="bg-white rounded-lg border border-[#BFC9C1] p-3.5">
+      <div class="text-[11px] font-bold text-[#707973]">선택 월 전체 일정</div>
+      <div id="stat-total" class="text-xl font-bold text-[#0F5238] num-font mt-0.5">0건</div>
+    </div>
+    <div class="bg-white rounded-lg border border-[#BFC9C1] p-3.5">
+      <div class="text-[11px] font-bold text-[#707973]">일정 등록 일수</div>
+      <div id="stat-days" class="text-xl font-bold text-[#2D6A4F] num-font mt-0.5">0일</div>
+    </div>
+    <div class="bg-white rounded-lg border border-[#BFC9C1] p-3.5">
+      <div class="text-[11px] font-bold text-[#707973]">최다 업무유형</div>
+      <div id="stat-top-type" class="text-base font-bold text-[#15803D] mt-1 truncate">-</div>
+    </div>
+    <div class="bg-white rounded-lg border border-[#BFC9C1] p-3.5 flex items-center justify-between gap-2">
+      <div>
+        <div class="text-[11px] font-bold text-[#707973]">오늘 날짜</div>
+        <div id="stat-today" class="text-sm font-bold text-[#181C1B] num-font mt-1">-</div>
+      </div>
+      <button onclick="openDateModal(getTodayStr())" class="px-2.5 py-1.5 bg-[#CFE9D8] hover:bg-[#BDE0C9] text-[#1F352A] rounded-lg text-[11px] font-bold border border-[#BFC9C1] cursor-pointer transition shrink-0">
+        + 오늘 기록
+      </button>
+    </div>
+  </div>
+
+  <!-- Calendar Grid -->
+  <div class="bg-white rounded-lg border border-[#BFC9C1] overflow-hidden mb-6">
+    <!-- Weekday Headers -->
+    <div class="grid grid-cols-7 bg-[#F1F4F1] border-b border-[#BFC9C1] text-center text-xs font-bold py-2.5">
+      <div class="text-[#BA1A1A]">일 (SUN)</div>
+      <div class="text-[#404943]">월 (MON)</div>
+      <div class="text-[#404943]">화 (TUE)</div>
+      <div class="text-[#404943]">수 (WED)</div>
+      <div class="text-[#404943]">목 (THU)</div>
+      <div class="text-[#404943]">금 (FRI)</div>
+      <div class="text-[#0F5238]">토 (SAT)</div>
+    </div>
+
+    <!-- Days Container -->
+    <div id="calendar-grid" class="grid grid-cols-7 divide-x divide-y divide-[#BFC9C1]">
+      <!-- Rendered by JS -->
+    </div>
+  </div>
+
+  <!-- Monthly Schedule List -->
+  <section class="bg-white rounded-lg border border-[#BFC9C1] p-5">
+    <div class="flex items-center justify-between mb-3">
+      <h2 class="text-sm sm:text-base font-bold font-headline text-[#181C1B]" id="monthly-list-title">월간 개인일정 목록</h2>
+      <span class="text-[11px] text-[#707973]">항목을 클릭하면 해당 날짜 팝업에서 수정/삭제할 수 있습니다.</span>
+    </div>
+    <div id="monthly-list-body" class="space-y-2">
+      <!-- Rendered by JS -->
+    </div>
+  </section>
+
+  <!-- Date Detail & Schedule Modal -->
+  <div id="schedule-modal" class="hidden fixed inset-0 z-50 bg-[#181C1B]/50 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl border border-[#BFC9C1] shadow-xl w-full max-w-lg overflow-hidden">
+      <!-- Modal Header -->
+      <div class="px-5 py-4 bg-[#0F5238] text-white flex items-center justify-between">
+        <div>
+          <div class="text-[11px] text-[#A8E7C5] font-semibold">개인일정 기록 및 관리</div>
+          <h3 id="modal-date-title" class="text-lg font-bold num-font">2026-11-27</h3>
+        </div>
+        <button onclick="closeModal()" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-sm font-bold cursor-pointer transition">
+          ✕
+        </button>
+      </div>
+
+      <!-- Modal Body -->
+      <div class="p-5 max-h-[80vh] overflow-y-auto space-y-5">
+        <!-- Existing Schedules for this Date -->
+        <div>
+          <div class="text-xs font-bold text-[#404943] mb-2 flex items-center justify-between">
+            <span>등록된 일정</span>
+            <span id="modal-day-count" class="text-[11px] text-[#0F5238] num-font">0건</span>
+          </div>
+          <div id="modal-day-list" class="space-y-2">
+            <!-- Rendered by JS -->
+          </div>
+        </div>
+
+        <!-- Add / Edit Form -->
+        <form onsubmit="event.preventDefault(); saveSchedule();" class="pt-4 border-t border-[#BFC9C1] space-y-3.5">
+          <div class="text-xs font-bold text-[#0F5238]" id="form-mode-title">+ 새 개인일정 추가</div>
+          <input type="hidden" id="edit-schedule-id" value="">
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-bold text-[#181C1B] mb-1">업무유형 <span class="text-[#BA1A1A]">*</span></label>
+              <select id="input-type" required
+                class="w-full px-3 py-2 text-xs bg-[#F1F4F1] border border-[#BFC9C1] rounded-lg focus:outline-none focus:border-[#0F5238] focus:ring-1 focus:ring-[#0F5238] focus:bg-white">
+                <option value="정산/대사">정산/대사</option>
+                <option value="외근/미팅">외근/미팅</option>
+                <option value="보고/회의">보고/회의</option>
+                <option value="결재/행정">결재/행정</option>
+                <option value="개인일정">개인일정</option>
+                <option value="기타">기타</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-[#181C1B] mb-1">시간 <span class="text-[#BA1A1A]">*</span></label>
+              <div class="flex items-center gap-1.5">
+                <input type="time" id="input-time" value="09:00" required
+                  class="flex-1 px-3 py-2 text-xs bg-[#F1F4F1] border border-[#BFC9C1] rounded-lg num-font focus:outline-none focus:border-[#0F5238] focus:ring-1 focus:ring-[#0F5238] focus:bg-white">
+                <button type="button" onclick="document.getElementById('input-time').value='09:00'"
+                  class="px-2 py-2 text-[10px] font-bold bg-[#F1F4F1] hover:bg-[#ECEFEC] text-[#404943] rounded-lg border border-[#BFC9C1] cursor-pointer">
+                  09시
+                </button>
+                <button type="button" onclick="document.getElementById('input-time').value='14:00'"
+                  class="px-2 py-2 text-[10px] font-bold bg-[#F1F4F1] hover:bg-[#ECEFEC] text-[#404943] rounded-lg border border-[#BFC9C1] cursor-pointer">
+                  14시
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold text-[#181C1B] mb-1">비고내용 <span class="text-[#BA1A1A]">*</span></label>
+            <textarea id="input-memo" rows="3" required placeholder="일정 상세 내용, 방문처, 처리할 사항 등을 입력하세요..."
+              class="w-full px-3 py-2 text-xs bg-[#F1F4F1] border border-[#BFC9C1] rounded-lg focus:outline-none focus:border-[#0F5238] focus:ring-1 focus:ring-[#0F5238] focus:bg-white resize-none"></textarea>
+          </div>
+
+          <div class="flex items-center justify-end gap-2 pt-1">
+            <button type="button" id="btn-cancel-edit" onclick="resetForm()" class="hidden px-3 py-2 bg-[#F1F4F1] hover:bg-[#ECEFEC] text-[#404943] border border-[#BFC9C1] text-xs font-bold rounded-lg cursor-pointer">
+              수정 취소
+            </button>
+            <button type="button" onclick="closeModal()" class="px-3.5 py-2 bg-white hover:bg-[#F1F4F1] border border-[#BFC9C1] text-[#404943] text-xs font-bold rounded-lg cursor-pointer">
+              닫기
+            </button>
+            <button type="submit" id="btn-save-schedule" class="px-4 py-2 bg-[#0F5238] hover:bg-[#2D6A4F] text-white text-xs font-bold rounded-lg cursor-pointer transition">
+              일정 저장
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Google Calendar Apps Script Bridge Config Modal -->
+  <div id="gcal-config-modal" onclick="if(event.target===this) closeGcalConfigModal();" class="hidden fixed inset-0 z-50 bg-[#181C1B]/50 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl border border-[#BFC9C1] shadow-xl w-full max-w-lg overflow-hidden">
+      <div class="px-5 py-4 bg-[#0F5238] text-white flex items-center justify-between">
+        <div>
+          <div class="text-[11px] text-[#A8E7C5] font-semibold">GOOGLE APPS SCRIPT BRIDGE</div>
+          <h3 class="text-base font-bold font-headline">Google 캘린더 연동 설정 (OAuth 차단 없음)</h3>
+        </div>
+        <button type="button" onclick="closeGcalConfigModal()" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-sm font-bold cursor-pointer transition">✕</button>
+      </div>
+      <form onsubmit="event.preventDefault(); saveGcalBridgeUrl(true);" class="p-5 space-y-4 max-h-[82vh] overflow-y-auto">
+        <div class="p-3.5 rounded-lg bg-[#F1F4F1] border border-[#BFC9C1] text-[11px] text-[#404943] leading-relaxed space-y-1.5">
+          <p class="font-bold text-[#0F5238]">최초 1회 Google Apps Script 웹앱 배포 안내 (403 오류·재로그인 없음)</p>
+          <p>1. <a href="https://script.google.com" target="_blank" rel="noopener" class="text-[#0F5238] font-bold underline">script.google.com</a> 접속 → <strong>새 프로젝트</strong> 클릭</p>
+          <p>2. 아래 <strong>스크립트 코드 복사</strong>를 눌러 기존 코드를 지우고 붙여넣기 → 저장(<code class="px-1 bg-white border border-[#BFC9C1] rounded num-font">Ctrl+S</code>)</p>
+          <p>3. 우측 상단 <strong>배포 → 새 배포 → 유형: 웹 앱</strong> 선택</p>
+          <p class="pl-3">· 다음 사용자 권한으로 실행: <strong>나</strong> / 액세스 권한: <strong>모든 사용자</strong> → <strong>배포</strong> (최초 1회 권한 허용)</p>
+          <p>4. 생성된 <strong>웹 앱 URL</strong>(<code class="px-1 bg-white border border-[#BFC9C1] rounded num-font">https://script.google.com/macros/s/.../exec</code>)을 아래에 붙여넣기</p>
+        </div>
+
+        <div class="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#F7FAF7] border border-[#BFC9C1]">
+          <span class="text-xs font-semibold text-[#404943]">Apps Script 브릿지 코드 (<span class="num-font">google-calendar-bridge.gs</span>)</span>
+          <button type="button" id="btn-copy-gs" onclick="copyBridgeScript()" class="px-3 py-1.5 rounded-lg bg-[#CFE9D8] hover:bg-[#BDE0C9] border border-[#BFC9C1] text-[11px] font-bold text-[#1F352A] cursor-pointer transition shrink-0">
+            스크립트 코드 복사
+          </button>
+        </div>
+
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label class="block text-xs font-bold text-[#181C1B]">Google Apps Script 웹앱 URL *</label>
+            <button type="button" onclick="resetGcalBridgeUrl()" class="text-[11px] font-bold text-[#BA1A1A] hover:underline cursor-pointer">URL 초기화</button>
+          </div>
+          <input type="url" id="input-gcal-bridge-url" required placeholder="https://script.google.com/macros/s/AKfycb.../exec"
+            class="w-full px-3 py-2 text-xs bg-[#F1F4F1] border border-[#BFC9C1] rounded-lg num-font focus:outline-none focus:border-[#0F5238] focus:ring-1 focus:ring-[#0F5238] focus:bg-white">
+        </div>
+        <div class="flex items-center justify-end gap-2 pt-2 border-t border-[#BFC9C1]">
+          <button type="button" onclick="closeGcalConfigModal()" class="px-3.5 py-2 bg-white hover:bg-[#F1F4F1] border border-[#BFC9C1] text-[#404943] text-xs font-bold rounded-lg cursor-pointer">취소</button>
+          <button type="button" onclick="saveGcalBridgeUrl(false)" class="px-3.5 py-2 bg-[#F1F4F1] hover:bg-[#ECEFEC] border border-[#BFC9C1] text-[#0F5238] text-xs font-bold rounded-lg cursor-pointer">저장만</button>
+          <button type="submit" class="px-4 py-2 bg-[#0F5238] hover:bg-[#2D6A4F] text-white text-xs font-bold rounded-lg cursor-pointer transition">저장 후 연결</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'clp_work_schedules_v1';
+    const GCAL_BRIDGE_URL_KEY = 'clp_gcal_bridge_url';
+    const GCAL_EVENTS_KEY = 'clp_gcal_events_v1';
+    const GCAL_LINK_MAP_KEY = 'clp_gcal_link_map_v1';
+    const DEFAULT_SUPABASE_URL = 'https://cbarfruyknhfjvvhcmgu.supabase.co';
+    const DEFAULT_SUPABASE_KEY = 'sb_publishable_k-LLkVT3ducZNfkzF0tGvw_36TMYhhZ';
+    let supabaseClient = null;
+    let schedules = {}; // { "YYYY-MM-DD": [ { id, type, time, memo } ] }
+    let gcalEventsByDate = {}; // { "YYYY-MM-DD": [ { id, gcalId, type, time, memo, source: 'gcal' } ] }
+    let gcalLinkMap = {}; // { [localId]: gcalEventId }
+    let gcalBridgeUrl = '';
+    let viewYear = new Date().getFullYear();
+    let viewMonth = new Date().getMonth() + 1; // 1~12
+    let selectedDateStr = '';
+
+    function getActiveUserEmail() {
+      try {
+        const raw = localStorage.getItem('clp_session_user_v3');
+        if (raw) {
+          const u = JSON.parse(raw);
+          if (u && u.email) return u.email;
+        }
+      } catch (e) {}
+      return 'chuan@hospital.com';
+    }
+
+    function initSupabaseClient() {
+      const sbUrl = localStorage.getItem('clp_sb_url') || DEFAULT_SUPABASE_URL;
+      const sbKey = localStorage.getItem('clp_sb_key') || DEFAULT_SUPABASE_KEY;
+      if (sbUrl && sbKey && window.supabase) {
+        try {
+          supabaseClient = window.supabase.createClient(sbUrl, sbKey);
+        } catch (e) {
+          console.warn('Supabase init error:', e);
+        }
+      }
+    }
+
+    function setSyncBadge(state, text) {
+      const el = document.getElementById('sync-status-badge');
+      if (!el) return;
+      if (state === 'synced') {
+        el.className = 'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#CFE9D8] border border-[#BFC9C1] text-[#15803D] text-[11px] font-bold';
+      } else if (state === 'warn') {
+        el.className = 'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#FFDBCA] border border-[#FFDBCA] text-[#783300] text-[11px] font-bold';
+      } else {
+        el.className = 'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#F1F4F1] border border-[#BFC9C1] text-[#404943] text-[11px] font-bold';
+      }
+      el.innerText = text;
+    }
+
+    function isUuid(str) {
+      return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(str || ''));
+    }
+
+    async function syncSchedulesFromSupabase(showAlertOnFail = false) {
+      if (!supabaseClient) {
+        setSyncBadge('warn', '⚠️ 로컬 저장 모드');
+        return;
+      }
+      setSyncBadge('loading', '⏳ 클라우드 동기화 중...');
+      try {
+        // Upload any legacy local-only items (id starting with sch_) first
+        const localEntries = [];
+        Object.entries(schedules).forEach(([dateStr, items]) => {
+          (items || []).forEach(item => {
+            if (!isUuid(item.id)) {
+              localEntries.push({ dateStr, item });
+            }
+          });
+        });
+
+        if (localEntries.length > 0) {
+          const userEmail = getActiveUserEmail();
+          const payload = localEntries.map(({ dateStr, item }) => ({
+            schedule_date: dateStr,
+            work_type: item.type || '정산/대사',
+            work_time: item.time || '09:00',
+            memo: item.memo || '',
+            user_email: userEmail
+          }));
+          const { error: upErr } = await supabaseClient.from('work_schedules').insert(payload);
+          if (upErr) throw upErr;
+        }
+
+        const { data, error } = await supabaseClient
+          .from('work_schedules')
+          .select('*')
+          .order('schedule_date', { ascending: true })
+          .order('work_time', { ascending: true });
+
+        if (error) throw error;
+
+        const nextSchedules = {};
+        (data || []).forEach(row => {
+          const dStr = row.schedule_date;
+          if (!nextSchedules[dStr]) nextSchedules[dStr] = [];
+          nextSchedules[dStr].push({
+            id: row.id,
+            type: row.work_type,
+            time: row.work_time,
+            memo: row.memo
+          });
+        });
+
+        schedules = nextSchedules;
+        persistSchedules();
+        renderCalendar();
+        if (!document.getElementById('schedule-modal').classList.contains('hidden')) {
+          renderModalDayList();
+        }
+        setSyncBadge('synced', `☁️ 클라우드 동기화됨 (${(data || []).length}건)`);
+      } catch (err) {
+        console.warn('work_schedules sync error:', err);
+        setSyncBadge('warn', '⚠️ 로컬 모드 (work_schedules 테이블 확인)');
+        if (showAlertOnFail) {
+          alert('클라우드 동기화에 실패했습니다. Supabase에 work_schedules 테이블이 생성되어 있는지 확인해주세요.');
+        }
+      }
+    }
+
+    const TYPE_BADGE_MAP = {
+      '정산/대사': 'bg-[#CFE9D8] text-[#2D6A4F] border-[#BFC9C1]',
+      '외근/미팅': 'bg-[#CFE9D8] text-[#15803D] border-[#BFC9C1]',
+      '보고/회의': 'bg-[#FFDBCA] text-[#783300] border-[#FFDBCA]',
+      '결재/행정': 'bg-[#f5f3ff] text-[#6d28d9] border-[#ddd6fe]',
+      '개인일정': 'bg-[#fce7f3] text-[#be185d] border-[#fbcfe8]',
+      '기타': 'bg-[#F1F4F1] text-[#404943] border-[#BFC9C1]'
+    };
+
+    function getTodayStr() {
+      const d = new Date();
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    }
+
+    function loadSchedules() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        schedules = raw ? JSON.parse(raw) : {};
+      } catch (e) {
+        schedules = {};
+      }
+    }
+
+    function persistSchedules() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(schedules));
+    }
+
+    function initSelectors() {
+      const yearSel = document.getElementById('select-year');
+      const monthSel = document.getElementById('select-month');
+      const currentY = new Date().getFullYear();
+
+      yearSel.innerHTML = '';
+      for (let y = currentY - 3; y <= currentY + 4; y++) {
+        const opt = document.createElement('option');
+        opt.value = y;
+        opt.textContent = y;
+        yearSel.appendChild(opt);
+      }
+
+      monthSel.innerHTML = '';
+      for (let m = 1; m <= 12; m++) {
+        const opt = document.createElement('option');
+        opt.value = m;
+        opt.textContent = String(m).padStart(2, '0');
+        monthSel.appendChild(opt);
+      }
+
+      yearSel.value = viewYear;
+      monthSel.value = viewMonth;
+      document.getElementById('stat-today').innerText = getTodayStr();
+    }
+
+    const BRIDGE_GS_CODE = `function jsonResponse(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function doGet(e) {
+  try {
+    var params = (e && e.parameter) ? e.parameter : {};
+    var action = params.action || 'list';
+    if (action === 'ping') {
+      return jsonResponse({ ok: true, message: 'Sage Studio Google Calendar Bridge Active' });
+    }
+    if (action === 'list') {
+      var now = new Date();
+      var year = parseInt(params.year, 10) || parseInt(Utilities.formatDate(now, 'Asia/Seoul', 'yyyy'), 10);
+      var month = parseInt(params.month, 10) || parseInt(Utilities.formatDate(now, 'Asia/Seoul', 'MM'), 10);
+      var monthPrefix = year + '-' + ('0' + month).slice(-2);
+      var startDate = new Date(year, month - 1, 0, 0, 0, 0);
+      var endDate = new Date(year, month, 2, 23, 59, 59);
+      var cals = CalendarApp.getAllOwnedCalendars();
+      if (!cals || cals.length === 0) cals = [CalendarApp.getDefaultCalendar()];
+      var seen = {};
+      var items = [];
+      for (var c = 0; c < cals.length; c++) {
+        var events = cals[c].getEvents(startDate, endDate);
+        for (var i = 0; i < events.length; i++) {
+          var ev = events[i];
+          var evId = ev.getId();
+          if (seen[evId]) continue;
+          seen[evId] = true;
+          var st = ev.getStartTime();
+          var isAllDay = ev.isAllDayEvent();
+          var dateStr = Utilities.formatDate(st, 'Asia/Seoul', 'yyyy-MM-dd');
+          if (dateStr.indexOf(monthPrefix) !== 0) continue;
+          var timeStr = isAllDay ? '종일' : Utilities.formatDate(st, 'Asia/Seoul', 'HH:mm');
+          items.push({
+            id: evId,
+            title: ev.getTitle() || '(제목 없음)',
+            dateStr: dateStr,
+            timeStr: timeStr,
+            description: ev.getDescription() || ''
+          });
+        }
+      }
+      return jsonResponse({ ok: true, items: items });
+    }
+    return jsonResponse({ ok: false, error: 'Unknown action: ' + action });
+  } catch (err) {
+    return jsonResponse({ ok: false, error: String(err) });
+  }
+}
+
+function doPost(e) {
+  try {
+    var raw = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
+    var body = JSON.parse(raw);
+    var action = body.action || '';
+    var cal = CalendarApp.getDefaultCalendar();
+    if (action === 'create' || action === 'update') {
+      var dateStr = body.dateStr;
+      var timeStr = /^\\d{2}:\\d{2}$/.test(body.time || '') ? body.time : '09:00';
+      var type = body.type || '개인일정';
+      var memo = body.memo || '';
+      var title = '[' + type + '] ' + memo;
+      var desc = 'Sage Studio 개인일정 캘린더 (' + type + ')';
+      var startDt = new Date(dateStr + 'T' + timeStr + ':00+09:00');
+      var endDt = new Date(startDt.getTime() + 60 * 60 * 1000);
+      if (action === 'update' && body.gcalId) {
+        var existing = cal.getEventById(body.gcalId);
+        if (existing) {
+          existing.setTitle(title);
+          existing.setTime(startDt, endDt);
+          existing.setDescription(desc);
+          return jsonResponse({ ok: true, id: existing.getId() });
+        }
+      }
+      var created = cal.createEvent(title, startDt, endDt, { description: desc });
+      return jsonResponse({ ok: true, id: created.getId() });
+    }
+    if (action === 'delete' && body.gcalId) {
+      var ev = cal.getEventById(body.gcalId);
+      if (ev) ev.deleteEvent();
+      return jsonResponse({ ok: true });
+    }
+    return jsonResponse({ ok: false, error: 'Unknown action: ' + action });
+  } catch (err) {
+    return jsonResponse({ ok: false, error: String(err) });
+  }
+}`;
+
+    function copyBridgeScript() {
+      const btn = document.getElementById('btn-copy-gs');
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(BRIDGE_GS_CODE).then(() => {
+          if (btn) {
+            btn.textContent = '복사됨 ✓';
+            setTimeout(() => { btn.textContent = '스크립트 코드 복사'; }, 1800);
+          }
+        }).catch(() => alert('클립보드 복사에 실패했습니다. scripts/google-calendar-bridge.gs 파일을 참고해 주세요.'));
+      }
+    }
+
+    function loadGcalLocalState() {
+      gcalBridgeUrl = (localStorage.getItem(GCAL_BRIDGE_URL_KEY) || '').trim();
+      try {
+        gcalEventsByDate = JSON.parse(localStorage.getItem(GCAL_EVENTS_KEY) || '{}') || {};
+      } catch {
+        gcalEventsByDate = {};
+      }
+      try {
+        gcalLinkMap = JSON.parse(localStorage.getItem(GCAL_LINK_MAP_KEY) || '{}') || {};
+      } catch {
+        gcalLinkMap = {};
+      }
+    }
+
+    function isGcalConnected() {
+      return Boolean(gcalBridgeUrl && gcalBridgeUrl.startsWith('https://'));
+    }
+
+    function updateGcalUI() {
+      const btn = document.getElementById('btn-gcal-connect');
+      const label = document.getElementById('gcal-btn-label');
+      const disconnectBtn = document.getElementById('btn-gcal-disconnect');
+      if (!btn || !label || !disconnectBtn) return;
+
+      if (isGcalConnected()) {
+        btn.className = 'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#0F5238] hover:bg-[#2D6A4F] border border-[#0F5238] text-[11px] font-bold text-white cursor-pointer transition';
+        label.textContent = 'Google 연결됨 · 동기화';
+        disconnectBtn.classList.remove('hidden');
+      } else {
+        btn.className = 'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#CFE9D8] hover:bg-[#BDE0C9] border border-[#BFC9C1] text-[11px] font-bold text-[#1F352A] cursor-pointer transition';
+        label.textContent = 'Google 캘린더 연결';
+        disconnectBtn.classList.add('hidden');
+      }
+    }
+
+    function openGcalConfigModal() {
+      const input = document.getElementById('input-gcal-bridge-url');
+      if (input) {
+        input.value = localStorage.getItem(GCAL_BRIDGE_URL_KEY) || '';
+        setTimeout(() => input.focus(), 50);
+      }
+      document.getElementById('gcal-config-modal').classList.remove('hidden');
+    }
+
+    function closeGcalConfigModal() {
+      document.getElementById('gcal-config-modal').classList.add('hidden');
+    }
+
+    function resetGcalBridgeUrl() {
+      localStorage.removeItem(GCAL_BRIDGE_URL_KEY);
+      localStorage.removeItem(GCAL_EVENTS_KEY);
+      gcalBridgeUrl = '';
+      gcalEventsByDate = {};
+      updateGcalUI();
+      renderCalendar();
+      const input = document.getElementById('input-gcal-bridge-url');
+      if (input) {
+        input.value = '';
+        input.focus();
+      }
+    }
+
+    function saveGcalBridgeUrl(connectNow = true) {
+      const url = (document.getElementById('input-gcal-bridge-url').value || '').trim();
+      if (!url) return;
+      gcalBridgeUrl = url;
+      localStorage.setItem(GCAL_BRIDGE_URL_KEY, url);
+      closeGcalConfigModal();
+      updateGcalUI();
+      if (connectNow) fetchGoogleCalendarMonthEvents(true);
+    }
+
+    function handleGcalButtonClick() {
+      if (isGcalConnected()) {
+        fetchGoogleCalendarMonthEvents(true);
+      } else {
+        openGcalConfigModal();
+      }
+    }
+
+    function disconnectGoogleCalendar() {
+      localStorage.removeItem(GCAL_BRIDGE_URL_KEY);
+      localStorage.removeItem(GCAL_EVENTS_KEY);
+      gcalBridgeUrl = '';
+      gcalEventsByDate = {};
+      updateGcalUI();
+      renderCalendar();
+      if (!document.getElementById('schedule-modal').classList.contains('hidden')) {
+        renderModalDayList();
+      }
+    }
+
+    async function fetchGoogleCalendarMonthEvents(showError = false) {
+      if (!isGcalConnected()) return;
+      const label = document.getElementById('gcal-btn-label');
+      if (label) label.textContent = 'Google 동기화 중...';
+
+      const url = new URL(gcalBridgeUrl);
+      url.searchParams.set('action', 'list');
+      url.searchParams.set('year', String(viewYear));
+      url.searchParams.set('month', String(viewMonth));
+      url.searchParams.set('t', String(Date.now()));
+
+      try {
+        const resp = await fetch(url.toString());
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const data = await resp.json();
+        if (!data || !data.ok) throw new Error(data?.error || 'Bridge error');
+
+        const nextByDate = {};
+        const fetchedGcalById = new Map();
+        let totalFetched = 0;
+        (data.items || []).forEach(ev => {
+          const dateStr = ev.dateStr;
+          if (!dateStr) return;
+          totalFetched++;
+          const rawSummary = ev.title || '(제목 없음)';
+          let parsedType = 'Google';
+          let parsedMemo = rawSummary;
+          const typeMatch = rawSummary.match(/^\[(정산\/대사|외근\/미팅|보고\/회의|결재\/행정|개인일정|기타)\]\s*(.+)$/);
+          if (typeMatch) {
+            parsedType = typeMatch[1];
+            parsedMemo = typeMatch[2];
+          }
+          const gcalObj = {
+            id: 'gcal:' + ev.id,
+            gcalId: ev.id,
+            dateStr,
+            type: parsedType,
+            time: ev.timeStr || '09:00',
+            memo: parsedMemo,
+            source: 'gcal'
+          };
+          fetchedGcalById.set(ev.id, gcalObj);
+          if (!nextByDate[dateStr]) nextByDate[dateStr] = [];
+          nextByDate[dateStr].push(gcalObj);
+        });
+
+        // Reconcile portal-created events linked to Google Calendar for the viewed month
+        const monthPrefix = `${viewYear}-${String(viewMonth).padStart(2, '0')}-`;
+        let schedulesChanged = false;
+        let linkMapChanged = false;
+        const deletedSupabaseIds = [];
+
+        Object.keys(schedules).forEach(dateStr => {
+          if (!dateStr.startsWith(monthPrefix)) return;
+          const kept = [];
+          (schedules[dateStr] || []).forEach(item => {
+            const linkedGcalId = gcalLinkMap[item.id];
+            if (!linkedGcalId) {
+              kept.push(item);
+              return;
+            }
+            if (!fetchedGcalById.has(linkedGcalId)) {
+              // Event was deleted in Google Calendar -> delete from portal & Supabase
+              delete gcalLinkMap[item.id];
+              linkMapChanged = true;
+              schedulesChanged = true;
+              if (isUuid(item.id)) deletedSupabaseIds.push(item.id);
+              return;
+            }
+            const gEv = fetchedGcalById.get(linkedGcalId);
+            if (gEv.memo !== item.memo || (gEv.time !== '종일' && gEv.time !== item.time)) {
+              item.memo = gEv.memo;
+              if (gEv.time !== '종일') item.time = gEv.time;
+              schedulesChanged = true;
+            }
+            kept.push(item);
+          });
+          if (kept.length > 0) schedules[dateStr] = kept;
+          else delete schedules[dateStr];
+        });
+
+        if (linkMapChanged) {
+          localStorage.setItem(GCAL_LINK_MAP_KEY, JSON.stringify(gcalLinkMap));
+        }
+        if (schedulesChanged) {
+          persistSchedules();
+          if (supabaseClient && deletedSupabaseIds.length > 0) {
+            supabaseClient.from('work_schedules').delete().in('id', deletedSupabaseIds).then(() => {}).catch(() => {});
+          }
+        }
+
+        gcalEventsByDate = nextByDate;
+        localStorage.setItem(GCAL_EVENTS_KEY, JSON.stringify(gcalEventsByDate));
+        if (label) label.textContent = `Google 연결됨 (${totalFetched}건) · 동기화`;
+        renderCalendar();
+        if (!document.getElementById('schedule-modal').classList.contains('hidden')) {
+          renderModalDayList();
+        }
+      } catch (err) {
+        console.warn('Google Calendar bridge fetch error:', err);
+        if (label) label.textContent = 'Google 동기화 재시도';
+        if (showError) alert('Google 캘린더 동기화 실패: ' + (err?.message || '웹앱 URL과 배포 권한(모든 사용자)을 확인해 주세요.'));
+      }
+    }
+
+    async function upsertGoogleCalendarEvent(existingGcalId, dateStr, type, time, memo) {
+      if (!isGcalConnected()) return null;
+      const resp = await fetch(gcalBridgeUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: existingGcalId ? 'update' : 'create',
+          gcalId: existingGcalId || '',
+          dateStr,
+          type,
+          time,
+          memo
+        })
+      });
+      if (!resp.ok) throw new Error('Bridge HTTP ' + resp.status);
+      const data = await resp.json();
+      if (!data || !data.ok) throw new Error(data?.error || 'Bridge save error');
+      return data.id || existingGcalId;
+    }
+
+    async function deleteGoogleCalendarEvent(gcalId) {
+      if (!isGcalConnected() || !gcalId) return;
+      const resp = await fetch(gcalBridgeUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'delete',
+          gcalId
+        })
+      });
+      if (!resp.ok) throw new Error('Bridge HTTP ' + resp.status);
+    }
+
+    function getCombinedDayItems(dateStr) {
+      const localItems = (schedules[dateStr] || []).map(item => ({
+        ...item,
+        gcalId: gcalLinkMap[item.id] || null,
+        source: 'local'
+      }));
+      const linkedGcalIds = new Set(localItems.map(i => i.gcalId).filter(Boolean));
+      const gcalItems = (gcalEventsByDate[dateStr] || []).filter(ev => !linkedGcalIds.has(ev.gcalId));
+      return [...localItems, ...gcalItems].sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+    }
+
+    function onYearMonthChange() {
+      viewYear = parseInt(document.getElementById('select-year').value, 10);
+      viewMonth = parseInt(document.getElementById('select-month').value, 10);
+      renderCalendar();
+      if (isGcalConnected()) fetchGoogleCalendarMonthEvents(false);
+    }
+
+    function moveMonth(delta) {
+      viewMonth += delta;
+      if (viewMonth < 1) {
+        viewMonth = 12;
+        viewYear -= 1;
+      } else if (viewMonth > 12) {
+        viewMonth = 1;
+        viewYear += 1;
+      }
+      document.getElementById('select-year').value = viewYear;
+      document.getElementById('select-month').value = viewMonth;
+      renderCalendar();
+      if (isGcalConnected()) fetchGoogleCalendarMonthEvents(false);
+    }
+
+    function goToday() {
+      const now = new Date();
+      viewYear = now.getFullYear();
+      viewMonth = now.getMonth() + 1;
+      document.getElementById('select-year').value = viewYear;
+      document.getElementById('select-month').value = viewMonth;
+      renderCalendar();
+      if (isGcalConnected()) fetchGoogleCalendarMonthEvents(false);
+    }
+
+    function renderCalendar() {
+      const grid = document.getElementById('calendar-grid');
+      const firstDay = new Date(viewYear, viewMonth - 1, 1).getDay(); // 0=Sun
+      const daysInMonth = new Date(viewYear, viewMonth, 0).getDate();
+      const todayStr = getTodayStr();
+
+      let html = '';
+
+      // Leading empty cells
+      for (let i = 0; i < firstDay; i++) {
+        html += `<div class="cal-cell bg-[#F1F4F1]/60 p-2"></div>`;
+      }
+
+      // Actual days
+      for (let day = 1; day <= daysInMonth; day++) {
+        const mm = String(viewMonth).padStart(2, '0');
+        const dd = String(day).padStart(2, '0');
+        const dateStr = `${viewYear}-${mm}-${dd}`;
+        const dayOfWeek = new Date(viewYear, viewMonth - 1, day).getDay();
+        const isToday = dateStr === todayStr;
+
+        const dayNumColor = dayOfWeek === 0
+          ? 'text-[#BA1A1A]'
+          : dayOfWeek === 6
+            ? 'text-[#0F5238]'
+            : 'text-[#181C1B]';
+
+        const dayItems = getCombinedDayItems(dateStr);
+        const itemsHtml = dayItems.slice(0, 3).map(item => {
+          const badgeCls = item.source === 'gcal'
+            ? 'bg-[#E6F4EA] text-[#0F5238] border-[#BFC9C1]'
+            : (TYPE_BADGE_MAP[item.type] || TYPE_BADGE_MAP['기타']);
+          const label = item.source === 'gcal' ? item.memo : item.type;
+          return `
+            <div class="px-1.5 py-0.5 rounded border text-[10px] leading-tight truncate ${badgeCls}" title="[${item.time}] ${item.type} - ${escapeHtml(item.memo)}">
+              <span class="font-bold num-font">${item.time}</span> <span class="font-semibold">${escapeHtml(label)}</span>
+            </div>
+          `;
+        }).join('');
+
+        const moreHtml = dayItems.length > 3
+          ? `<div class="text-[10px] font-bold text-[#707973] pl-1">+${dayItems.length - 3}건 더보기</div>`
+          : '';
+
+        html += `
+          <div onclick="openDateModal('${dateStr}')"
+            class="cal-cell ${isToday ? 'today' : 'bg-white'} p-2 cursor-pointer flex flex-col justify-between group">
+            <div class="flex items-center justify-between mb-1">
+              <span class="text-xs font-extrabold num-font ${dayNumColor}">${day}</span>
+              <span class="opacity-0 group-hover:opacity-100 text-[10px] font-bold text-[#2D6A4F] bg-[#CFE9D8] px-1.5 rounded transition">+</span>
+            </div>
+            <div class="space-y-1 flex-1">
+              ${itemsHtml}
+              ${moreHtml}
+            </div>
+          </div>
+        `;
+      }
+
+      // Trailing empty cells to complete the last week row
+      const totalCells = firstDay + daysInMonth;
+      const remainder = totalCells % 7;
+      if (remainder !== 0) {
+        for (let i = 0; i < 7 - remainder; i++) {
+          html += `<div class="cal-cell bg-[#F1F4F1]/60 p-2"></div>`;
+        }
+      }
+
+      grid.innerHTML = html;
+      renderMonthlySummary();
+    }
+
+    function renderMonthlySummary() {
+      const prefix = `${viewYear}-${String(viewMonth).padStart(2, '0')}-`;
+      const monthEntries = [];
+      let daysWithEvents = 0;
+      const typeCounts = {};
+
+      const allDates = new Set([
+        ...Object.keys(schedules).filter(d => d.startsWith(prefix)),
+        ...Object.keys(gcalEventsByDate).filter(d => d.startsWith(prefix))
+      ]);
+
+      Array.from(allDates).sort().forEach(dateStr => {
+        const combined = getCombinedDayItems(dateStr);
+        if (combined.length > 0) {
+          daysWithEvents++;
+          combined.forEach(item => {
+            monthEntries.push({ dateStr, ...item });
+            typeCounts[item.type] = (typeCounts[item.type] || 0) + 1;
+          });
+        }
+      });
+
+      document.getElementById('stat-total').innerText = `${monthEntries.length}건`;
+      document.getElementById('stat-days').innerText = `${daysWithEvents}일`;
+
+      let topType = '-';
+      let maxCnt = 0;
+      Object.entries(typeCounts).forEach(([t, c]) => {
+        if (c > maxCnt) { maxCnt = c; topType = `${t} (${c}건)`; }
+      });
+      document.getElementById('stat-top-type').innerText = topType;
+      document.getElementById('monthly-list-title').innerText = `${viewYear}년 ${viewMonth}월 개인일정 목록`;
+
+      const listBody = document.getElementById('monthly-list-body');
+      if (monthEntries.length === 0) {
+        listBody.innerHTML = `
+          <div class="text-center py-8 text-xs text-[#707973] bg-[#F1F4F1] rounded-lg border border-dashed border-[#BFC9C1]">
+            ${viewYear}년 ${viewMonth}월에 등록된 개인일정이 없습니다. 위 달력에서 날짜를 클릭해 일정을 기록해보세요.
+          </div>
+        `;
+        return;
+      }
+
+      listBody.innerHTML = monthEntries.map(entry => {
+        const badgeCls = entry.source === 'gcal'
+          ? 'bg-[#E6F4EA] text-[#0F5238] border-[#BFC9C1]'
+          : (TYPE_BADGE_MAP[entry.type] || TYPE_BADGE_MAP['기타']);
+        const gcalTag = (entry.source === 'gcal' || entry.gcalId)
+          ? `<span class="px-1.5 py-0.5 rounded bg-[#CFE9D8] text-[#1F352A] text-[10px] font-bold shrink-0">Google</span>`
+          : '';
+        return `
+          <div onclick="openDateModal('${entry.dateStr}')"
+            class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-lg border border-[#BFC9C1] hover:border-[#2D6A4F] hover:bg-[#F7FAF7] cursor-pointer transition">
+            <div class="flex items-center gap-2.5 flex-wrap">
+              <span class="text-xs font-extrabold text-[#0F5238] num-font shrink-0">${entry.dateStr}</span>
+              <span class="text-xs font-bold text-[#404943] num-font shrink-0">${entry.time}</span>
+              <span class="px-2 py-0.5 rounded border text-[10px] font-bold shrink-0 ${badgeCls}">${escapeHtml(entry.type)}</span>
+              ${gcalTag}
+              <span class="text-xs text-[#181C1B] break-all">${escapeHtml(entry.memo)}</span>
+            </div>
+            <span class="text-[11px] font-bold text-[#2D6A4F] shrink-0">상세/수정 →</span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function openDateModal(dateStr) {
+      selectedDateStr = dateStr;
+      const d = new Date(dateStr + 'T00:00:00');
+      const weekdays = ['일', '월', '화', '수', '목', '금', '토'];
+      const dayLabel = weekdays[d.getDay()];
+
+      document.getElementById('modal-date-title').innerText = `${dateStr} (${dayLabel})`;
+      resetForm();
+      renderModalDayList();
+      document.getElementById('schedule-modal').classList.remove('hidden');
+    }
+
+    function closeModal() {
+      document.getElementById('schedule-modal').classList.add('hidden');
+    }
+
+    function renderModalDayList() {
+      const items = getCombinedDayItems(selectedDateStr);
+      document.getElementById('modal-day-count').innerText = `${items.length}건`;
+      const container = document.getElementById('modal-day-list');
+
+      if (items.length === 0) {
+        container.innerHTML = `<div class="text-xs text-[#707973] py-3 px-3 bg-[#F1F4F1] rounded-md border border-[#BFC9C1]">아직 등록된 일정이 없습니다. 아래 양식에서 새 일정을 추가하세요.</div>`;
+        return;
+      }
+
+      container.innerHTML = items.map(item => {
+        const badgeCls = item.source === 'gcal'
+          ? 'bg-[#E6F4EA] text-[#0F5238] border-[#BFC9C1]'
+          : (TYPE_BADGE_MAP[item.type] || TYPE_BADGE_MAP['기타']);
+        const gcalTag = (item.source === 'gcal' || item.gcalId)
+          ? `<span class="px-1.5 py-0.5 rounded bg-[#CFE9D8] text-[#1F352A] text-[10px] font-bold">Google</span>`
+          : '';
+        return `
+          <div class="p-3 rounded-lg border border-[#BFC9C1] bg-[#F7FAF7] flex items-start justify-between gap-3">
+            <div class="space-y-1">
+              <div class="flex items-center gap-2">
+                <span class="px-2 py-0.5 rounded border text-[10px] font-bold ${badgeCls}">${escapeHtml(item.type)}</span>
+                ${gcalTag}
+                <span class="text-xs font-extrabold text-[#0F5238] num-font">${item.time}</span>
+              </div>
+              <p class="text-xs text-[#181C1B] whitespace-pre-wrap">${escapeHtml(item.memo)}</p>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <button type="button" onclick="editSchedule('${item.id}')" class="px-2 py-1 rounded bg-white hover:bg-[#CFE9D8] border border-[#BFC9C1] text-[10px] font-bold text-[#2D6A4F] cursor-pointer">수정</button>
+              <button type="button" onclick="deleteSchedule('${item.id}')" class="px-2 py-1 rounded bg-white hover:bg-[#fef2f2] border border-[#fecaca] text-[10px] font-bold text-[#BA1A1A] cursor-pointer">삭제</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function saveSchedule() {
+      const editId = document.getElementById('edit-schedule-id').value;
+      const type = document.getElementById('input-type').value;
+      const time = document.getElementById('input-time').value;
+      const memo = document.getElementById('input-memo').value.trim();
+
+      if (!memo) return;
+
+      const saveBtn = document.getElementById('btn-save-schedule');
+      if (saveBtn) saveBtn.disabled = true;
+
+      // Case 1: Editing a Google Calendar-originated event directly
+      if (editId && editId.startsWith('gcal:')) {
+        const gcalId = editId.slice(5);
+        try {
+          await upsertGoogleCalendarEvent(gcalId, selectedDateStr, type, time, memo);
+          await fetchGoogleCalendarMonthEvents(false);
+        } catch (err) {
+          console.warn('Google Calendar update error:', err);
+          alert('Google 캘린더 수정 중 오류가 발생했습니다.');
+        }
+        resetForm();
+        renderModalDayList();
+        renderCalendar();
+        if (saveBtn) saveBtn.disabled = false;
+        return;
+      }
+
+      if (!schedules[selectedDateStr]) {
+        schedules[selectedDateStr] = [];
+      }
+
+      let finalId = editId || ('sch_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
+
+      if (supabaseClient) {
+        try {
+          if (editId && isUuid(editId)) {
+            const { error } = await supabaseClient
+              .from('work_schedules')
+              .update({
+                work_type: type,
+                work_time: time,
+                memo,
+                updated_at: new Date().toISOString()
+              })
+              .eq('id', editId);
+            if (error) throw error;
+          } else {
+            const { data, error } = await supabaseClient
+              .from('work_schedules')
+              .insert([{
+                schedule_date: selectedDateStr,
+                work_type: type,
+                work_time: time,
+                memo,
+                user_email: getActiveUserEmail()
+              }])
+              .select('id')
+              .single();
+            if (error) throw error;
+            if (data && data.id) finalId = data.id;
+          }
+        } catch (err) {
+          console.warn('Supabase saveSchedule fallback to local:', err);
+          setSyncBadge('warn', '⚠️ 로컬 저장 (클라우드 반영 실패)');
+        }
+      }
+
+      if (editId) {
+        const idx = schedules[selectedDateStr].findIndex(s => s.id === editId);
+        if (idx !== -1) {
+          schedules[selectedDateStr][idx] = { id: finalId, type, time, memo };
+        }
+        if (editId !== finalId && gcalLinkMap[editId]) {
+          gcalLinkMap[finalId] = gcalLinkMap[editId];
+          delete gcalLinkMap[editId];
+        }
+      } else {
+        schedules[selectedDateStr].push({ id: finalId, type, time, memo });
+      }
+
+      // Two-way sync to Google Calendar if connected
+      if (isGcalConnected()) {
+        try {
+          const existingGcalId = gcalLinkMap[finalId] || null;
+          const newGcalId = await upsertGoogleCalendarEvent(existingGcalId, selectedDateStr, type, time, memo);
+          if (newGcalId) {
+            gcalLinkMap[finalId] = newGcalId;
+            localStorage.setItem(GCAL_LINK_MAP_KEY, JSON.stringify(gcalLinkMap));
+          }
+          await fetchGoogleCalendarMonthEvents(false);
+        } catch (err) {
+          console.warn('Google Calendar push error:', err);
+        }
+      }
+
+      persistSchedules();
+      resetForm();
+      renderModalDayList();
+      renderCalendar();
+      if (saveBtn) saveBtn.disabled = false;
+
+      if (supabaseClient && isUuid(finalId)) {
+        const totalCnt = Object.values(schedules).reduce((acc, arr) => acc + arr.length, 0);
+        setSyncBadge('synced', `☁️ 클라우드 동기화됨 (${totalCnt}건)`);
+      }
+    }
+
+    function editSchedule(id) {
+      const item = getCombinedDayItems(selectedDateStr).find(s => s.id === id);
+      if (!item) return;
+      document.getElementById('edit-schedule-id').value = item.id;
+      document.getElementById('input-type').value = TYPE_BADGE_MAP[item.type] ? item.type : '개인일정';
+      document.getElementById('input-time').value = /^\d{2}:\d{2}$/.test(item.time) ? item.time : '09:00';
+      document.getElementById('input-memo').value = item.memo;
+      document.getElementById('form-mode-title').innerText = '✏️ 기존 일정 수정';
+      document.getElementById('btn-save-schedule').innerText = '수정 저장';
+      document.getElementById('btn-cancel-edit').classList.remove('hidden');
+    }
+
+    async function deleteSchedule(id) {
+      if (!confirm('이 개인일정을 삭제하시겠습니까?')) return;
+
+      if (id.startsWith('gcal:')) {
+        const gcalId = id.slice(5);
+        try {
+          await deleteGoogleCalendarEvent(gcalId);
+          await fetchGoogleCalendarMonthEvents(false);
+        } catch (err) {
+          console.warn('Google Calendar delete error:', err);
+          alert('Google 캘린더 일정 삭제 중 오류가 발생했습니다.');
+        }
+        resetForm();
+        renderModalDayList();
+        renderCalendar();
+        return;
+      }
+
+      if (supabaseClient && isUuid(id)) {
+        try {
+          const { error } = await supabaseClient.from('work_schedules').delete().eq('id', id);
+          if (error) throw error;
+        } catch (err) {
+          console.warn('Supabase deleteSchedule error:', err);
+        }
+      }
+
+      if (isGcalConnected() && gcalLinkMap[id]) {
+        try {
+          await deleteGoogleCalendarEvent(gcalLinkMap[id]);
+          delete gcalLinkMap[id];
+          localStorage.setItem(GCAL_LINK_MAP_KEY, JSON.stringify(gcalLinkMap));
+          await fetchGoogleCalendarMonthEvents(false);
+        } catch (err) {
+          console.warn('Google Calendar linked delete error:', err);
+        }
+      }
+
+      schedules[selectedDateStr] = (schedules[selectedDateStr] || []).filter(s => s.id !== id);
+      if (schedules[selectedDateStr].length === 0) {
+        delete schedules[selectedDateStr];
+      }
+      persistSchedules();
+      resetForm();
+      renderModalDayList();
+      renderCalendar();
+
+      if (supabaseClient) {
+        const totalCnt = Object.values(schedules).reduce((acc, arr) => acc + arr.length, 0);
+        setSyncBadge('synced', `☁️ 클라우드 동기화됨 (${totalCnt}건)`);
+      }
+    }
+
+    function resetForm() {
+      document.getElementById('edit-schedule-id').value = '';
+      document.getElementById('input-type').value = '정산/대사';
+      document.getElementById('input-time').value = '09:00';
+      document.getElementById('input-memo').value = '';
+      document.getElementById('form-mode-title').innerText = '+ 새 개인일정 추가';
+      document.getElementById('btn-save-schedule').innerText = '일정 저장';
+      document.getElementById('btn-cancel-edit').classList.add('hidden');
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      initSupabaseClient();
+      loadSchedules();
+      loadGcalLocalState();
+      initSelectors();
+      updateGcalUI();
+      renderCalendar();
+      syncSchedulesFromSupabase(false);
+      if (isGcalConnected()) fetchGoogleCalendarMonthEvents(false);
+    });
+  </script>
+</body>
+</html>
