@@ -898,41 +898,75 @@
         const style = document.createElement('style');
         style.textContent = `
             #gyt-panel {
-                position: fixed; right: 12px; bottom: 12px; z-index: 2147483647;
-                width: 330px; max-width: calc(100vw - 24px); max-height: 85vh;
-                background: #111827; color: #f9fafb; border: 1px solid #374151;
-                border-radius: 12px; box-shadow: 0 10px 25px rgba(0,0,0,0.45);
-                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+                position: fixed; right: 10px; bottom: 10px; z-index: 2147483647;
+                width: 356px; max-width: calc(100vw - 20px); max-height: 82vh;
+                background: #121416; color: #e2e2e5; border: 1px solid #2d3139;
+                border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,0.65);
+                font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
                 font-size: 12px; overflow: hidden; display: flex; flex-direction: column;
             }
             #gyt-panel.minimized { width: auto; }
             #gyt-panel.minimized #gyt-body { display: none; }
             #gyt-header {
                 display: flex; align-items: center; justify-content: space-between;
-                padding: 8px 12px; background: #1f2937; border-bottom: 1px solid #374151;
-                font-weight: 700; gap: 8px;
+                padding: 9px 12px; background: #1a1c1e; border-bottom: 1px solid #2d3139;
+                font-weight: 800; letter-spacing: -0.02em; gap: 8px;
             }
-            #gyt-body { padding: 10px 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+            #gyt-body {
+                padding: 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;
+                background: #121416;
+            }
+            .gyt-card-dark {
+                background: #1a1c1e; border: 1px solid #2d3139; border-radius: 8px;
+                padding: 8px 9px; display: flex; flex-direction: column; gap: 6px;
+            }
+            .gyt-card-ivory {
+                background: #faf9f6; color: #111315; border: 1px solid #e2e0d8; border-radius: 8px;
+                padding: 9px; display: flex; flex-direction: column; gap: 7px;
+            }
             .gyt-row { display: flex; gap: 6px; align-items: center; }
-            .gyt-col { display: flex; flex-direction: column; gap: 3px; flex: 1; }
-            .gyt-label { font-size: 11px; color: #9ca3af; }
+            .gyt-col { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
+            .gyt-label { font-size: 10px; font-weight: 700; color: #bbcabf; letter-spacing: 0.02em; }
+            .gyt-card-ivory .gyt-label { color: #3c4a42; }
             #gyt-panel input[type="text"], #gyt-panel input[type="password"],
             #gyt-panel input[type="datetime-local"], #gyt-panel input[type="month"], #gyt-panel select {
-                width: 100%; box-sizing: border-box; padding: 5px 7px;
-                background: #1f2937; color: #fff; border: 1px solid #4b5563;
-                border-radius: 6px; font-size: 12px;
+                width: 100%; box-sizing: border-box; padding: 6px 8px;
+                background: #0c0e10; color: #faf9f6; border: 1px solid #3c4a42;
+                border-radius: 5px; font-size: 12px; font-weight: 600;
             }
+            .gyt-card-ivory input[type="text"], .gyt-card-ivory input[type="password"],
+            .gyt-card-ivory input[type="month"], .gyt-card-ivory select {
+                background: #ffffff; color: #111315; border: 1px solid #c9c7be;
+            }
+            .gyt-pills {
+                display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px;
+            }
+            .gyt-pill {
+                position: relative; padding: 5px 0; border-radius: 5px; border: 1px solid #2d3139;
+                background: #0c0e10; color: #bbcabf; font-family: "JetBrains Mono", monospace;
+                font-size: 11px; font-weight: 700; cursor: pointer; text-align: center;
+            }
+            .gyt-pill.active {
+                background: #a3e635; color: #111315; border-color: #a3e635;
+            }
+            .gyt-pill .gyt-dot {
+                position: absolute; top: 3px; right: 4px; width: 5px; height: 5px;
+                border-radius: 99px; background: #10b981; display: none;
+            }
+            .gyt-pill.enabled .gyt-dot { display: block; }
+            .gyt-pill.active.enabled .gyt-dot { background: #003824; }
             .gyt-btn {
-                padding: 6px 10px; border: none; border-radius: 6px; cursor: pointer;
-                font-weight: 600; font-size: 12px; color: #fff;
+                padding: 7px 10px; border: 1px solid transparent; border-radius: 6px; cursor: pointer;
+                font-weight: 800; font-size: 12px; letter-spacing: -0.01em;
             }
-            .gyt-btn-primary { background: #10b981; }
-            .gyt-btn-danger { background: #ef4444; }
-            .gyt-btn-secondary { background: #374151; }
-            .gyt-btn-warn { background: #f59e0b; color: #111827; }
+            .gyt-btn-volt { background: #a3e635; color: #111315; border-color: #83c300; }
+            .gyt-btn-danger { background: #1a1c1e; color: #ffb4ab; border-color: #93000a; }
+            .gyt-btn-secondary { background: #282a2c; color: #e2e2e5; border-color: #3c4a42; }
+            .gyt-btn-warn { background: #10b981; color: #002113; border-color: #4edea3; }
             #gyt-log {
-                background: #030712; border: 1px solid #374151; border-radius: 6px;
-                padding: 6px 8px; font-size: 11px; color: #34d399; word-break: break-all;
+                background: #0c0e10; border: 1px solid #2d3139; border-radius: 6px;
+                padding: 7px 9px; font-family: "JetBrains Mono", monospace; font-variant-numeric: tabular-nums;
+                font-size: 11px; color: #4edea3; word-break: break-all; line-height: 1.4;
             }
         `;
         document.head.appendChild(style);
@@ -943,46 +977,49 @@
 
         panel.innerHTML = `
             <div id="gyt-header">
-                <span>🎾 고양테니스 자동예약</span>
+                <span style="color:#faf9f6;">🎾 <span style="color:#a3e635;">SAGA</span> 고양테니스</span>
                 <div class="gyt-row">
-                    <span id="gyt-badge" style="font-size:10px;padding:2px 6px;border-radius:99px;background:#374151;">대기</span>
-                    <button id="gyt-toggle-min" class="gyt-btn gyt-btn-secondary" style="padding:2px 7px;">_</button>
+                    <span id="gyt-badge" style="font-family:monospace;font-size:10px;font-weight:700;padding:2px 8px;border-radius:99px;background:#0f766e;color:#4edea3;">대기</span>
+                    <button id="gyt-toggle-min" class="gyt-btn gyt-btn-secondary" style="padding:2px 8px;">_</button>
                 </div>
             </div>
             <div id="gyt-body">
-                <div class="gyt-row">
-                    <div class="gyt-col">
-                        <span class="gyt-label">아이디</span>
-                        <input id="gyt-id" type="text" placeholder="회원아이디">
+                <div class="gyt-card-dark">
+                    <div class="gyt-row">
+                        <div class="gyt-col">
+                            <span class="gyt-label">회원아이디</span>
+                            <input id="gyt-id" type="text" placeholder="회원아이디">
+                        </div>
+                        <div class="gyt-col">
+                            <span class="gyt-label">비밀번호</span>
+                            <input id="gyt-pw" type="password" placeholder="비밀번호">
+                        </div>
                     </div>
-                    <div class="gyt-col">
-                        <span class="gyt-label">비밀번호</span>
-                        <input id="gyt-pw" type="password" placeholder="비밀번호">
+                    <div class="gyt-row">
+                        <label class="gyt-btn gyt-btn-secondary" style="flex:1;text-align:center;">
+                            📂 PWD.txt 불러오기
+                            <input id="gyt-pwd-file" type="file" accept=".txt" style="display:none;">
+                        </label>
+                        <button id="gyt-close-pop" class="gyt-btn gyt-btn-secondary">팝업닫기</button>
                     </div>
                 </div>
-                <div class="gyt-row">
-                    <label class="gyt-btn gyt-btn-secondary" style="flex:1;text-align:center;">
-                        📂 PWD.txt 불러오기
-                        <input id="gyt-pwd-file" type="file" accept=".txt" style="display:none;">
-                    </label>
-                    <button id="gyt-close-pop" class="gyt-btn gyt-btn-secondary">팝업닫기</button>
-                </div>
-                <div class="gyt-col">
-                    <span class="gyt-label">⏰ 자동예약 오픈(실행) 일시 (비우면 즉시 실행)</span>
+
+                <div class="gyt-card-dark">
+                    <span class="gyt-label" style="color:#a3e635;">⏰ 자동예약 오픈(실행) 일시 (비우면 즉시 실행)</span>
                     <input id="gyt-open-dt" type="datetime-local" step="1">
                 </div>
-                <div style="background:#1f2937;padding:7px 8px;border-radius:8px;border:1px solid #374151;display:flex;flex-direction:column;gap:6px;">
-                    <div class="gyt-row">
-                        <div class="gyt-col" style="flex:1.4;">
-                            <span class="gyt-label">예약 목표 세트 (최대 10세트)</span>
-                            <select id="gyt-set-idx">
-                                ${Array.from({ length: MAX_TARGET_SETS }, (_, i) => `<option value="${i}">세트 ${i + 1}</option>`).join('')}
-                            </select>
-                        </div>
-                        <label style="display:flex;align-items:center;gap:4px;margin-top:14px;font-size:11px;">
-                            <input id="gyt-set-enabled" type="checkbox"> 사용
+
+                <div class="gyt-card-ivory">
+                    <div class="gyt-row" style="justify-content:space-between;">
+                        <span class="gyt-label" style="font-size:11px;color:#111315;">예약 목표 세트 (1~10)</span>
+                        <label style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:700;color:#003824;">
+                            <input id="gyt-set-enabled" type="checkbox"> 이 세트 사용
                         </label>
                     </div>
+                    <div id="gyt-set-pills" class="gyt-pills">
+                        ${Array.from({ length: MAX_TARGET_SETS }, (_, i) => `<button type="button" class="gyt-pill" data-set="${i}">${i + 1}<span class="gyt-dot"></span></button>`).join('')}
+                    </div>
+                    <input id="gyt-set-idx" type="hidden" value="0">
                     <div class="gyt-row">
                         <div class="gyt-col">
                             <span class="gyt-label">1) 코트명</span>
@@ -1001,24 +1038,27 @@
                     </div>
                     <div class="gyt-row">
                         <div class="gyt-col">
-                            <span class="gyt-label">4) 예약 시(시간 우선순위)</span>
+                            <span class="gyt-label">4) 예약 시(시간)</span>
                             <input id="gyt-times" type="text" placeholder="06:00, 08:00, 10:00">
                         </div>
                         <div class="gyt-col">
-                            <span class="gyt-label">5) 코트번호 우선순위</span>
+                            <span class="gyt-label">5) 코트번호</span>
                             <input id="gyt-courts" type="text" placeholder="1, 2, 3, 4">
                         </div>
                     </div>
-                    <div id="gyt-sets-summary" style="font-size:10px;color:#9ca3af;line-height:1.35;"></div>
+                    <div id="gyt-sets-summary" style="font-size:10px;font-weight:600;color:#3c4a42;background:#efeeeb;padding:5px 7px;border-radius:5px;border:1px solid #e2e0d8;line-height:1.35;"></div>
                 </div>
-                <div class="gyt-row" style="flex-wrap:wrap;gap:8px;font-size:11px;">
+
+                <div class="gyt-row" style="flex-wrap:wrap;gap:8px;font-size:11px;padding:2px 2px;color:#bbcabf;">
                     <label><input id="gyt-fb-court" type="checkbox"> 다른코트 순차</label>
                     <label><input id="gyt-fb-time" type="checkbox"> 다른시간 순차</label>
                     <label><input id="gyt-repeat" type="checkbox"> 결제후 반복</label>
                 </div>
+
                 <div id="gyt-log">${state.lastLog}</div>
+
                 <div class="gyt-row">
-                    <button id="gyt-start" class="gyt-btn gyt-btn-primary" style="flex:1;">▶ 자동예약 시작</button>
+                    <button id="gyt-start" class="gyt-btn gyt-btn-volt" style="flex:1.4;">▶ 자동예약 시작</button>
                     <button id="gyt-stop" class="gyt-btn gyt-btn-danger" style="flex:1;">■ 중지</button>
                 </div>
                 <button id="gyt-resume-pay" class="gyt-btn gyt-btn-warn" style="display:none;">✅ 결제완료 → 다음 예약 계속</button>
@@ -1030,21 +1070,29 @@
         const $ = (id) => document.getElementById(id);
 
         const renderSetsSummary = () => {
+            const pills = panel.querySelectorAll('.gyt-pill');
+            const editIdx = Number($('gyt-set-idx').value) || 0;
+            pills.forEach((btn, i) => {
+                const s = config.targetSets[i];
+                btn.classList.toggle('active', i === editIdx);
+                btn.classList.toggle('enabled', !!(s && s.enabled));
+            });
+
             const sumEl = $('gyt-sets-summary');
             if (!sumEl) return;
             const active = (config.targetSets || [])
                 .map((s, idx) => ({ s, idx }))
                 .filter(({ s }) => s.enabled);
             if (active.length === 0) {
-                sumEl.textContent = '활성 세트 없음 (위 "사용" 체크 필요)';
+                sumEl.textContent = '활성 세트 없음 (위 "이 세트 사용" 체크 필요)';
                 return;
             }
             sumEl.textContent = active
                 .map(({ s, idx }) => {
                     const cName = COURTS.find((c) => c.id === String(s.courtId))?.name || `코트${s.courtId}`;
-                    return `세트${idx + 1}: ${cName} / ${s.targetMonth || '-'} / ${s.targetDays || '-'}일 / ${s.timePriorities || '-'} / ${s.courtPriorities || '-'}번`;
+                    return `[${idx + 1}] ${cName} ${s.targetMonth || '-'} (${s.targetDays || '-'}일 / ${s.timePriorities || '-'} / ${s.courtPriorities || '-'}번)`;
                 })
-                .join(' | ');
+                .join(' · ');
         };
 
         const loadSetToInputs = (idx) => {
@@ -1088,11 +1136,13 @@
             renderSetsSummary();
         };
 
-        $('gyt-set-idx').addEventListener('change', () => {
-            const idx = Number($('gyt-set-idx').value) || 0;
-            config.activeEditSet = idx;
-            saveConfig(config);
-            loadSetToInputs(idx);
+        panel.querySelectorAll('.gyt-pill').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const idx = Number(btn.dataset.set) || 0;
+                config.activeEditSet = idx;
+                saveConfig(config);
+                loadSetToInputs(idx);
+            });
         });
 
         ['gyt-id', 'gyt-pw', 'gyt-set-enabled', 'gyt-court', 'gyt-month', 'gyt-open-dt', 'gyt-days', 'gyt-times', 'gyt-courts',
