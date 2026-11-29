@@ -587,13 +587,30 @@
         }
     }
 
+    function isAlreadyInProgressMessage(msg) {
+        const clean = (msg || '').replace(/\s+/g, '');
+        return clean.includes('이미예약') ||
+            clean.includes('예약이진행중') ||
+            clean.includes('진행중입니다') ||
+            clean.includes('1일1회') ||
+            clean.includes('중복예약');
+    }
+
+    function moveToNextTargetDate(reason) {
+        lockCurrentTargetDate();
+        state.dayIndex += 1;
+        saveState(state);
+        logMsg(`${reason} -> 다음 예정일로 이동`);
+        scheduleNextStep(120);
+    }
+
     async function runAutomationStep() {
         if (!state.running || isNavigating) return;
 
         // 0) 열려있는 팝업 먼저 닫기
         closeAllPopups();
 
-        // 1) SweetAlert2 모달 확인 (오픈 전이거나 예약 진행중/제한 메시지)
+        // 1) SweetAlert2 모달 확인 (오픈 전이거나 이미 예약/진행중/제한 메시지)
         const swalText = checkAndDismissSwal();
         if (swalText) {
             logMsg(`안내창: ${swalText}`);
@@ -601,6 +618,10 @@
                 await sleep(config.retryIntervalMs);
                 const firstSet = getCurrentTargetSet();
                 window.location.href = `/daily/${firstSet ? firstSet.courtId : '1'}`;
+                return;
+            }
+            if (isAlreadyInProgressMessage(swalText)) {
+                moveToNextTargetDate(`이미 예약/진행중(${swalText})`);
                 return;
             }
             if (swalText.includes('진행중') || swalText.includes('이미') || swalText.includes('불가')) {
@@ -825,6 +846,10 @@
 
         const clickSwal = checkAndDismissSwal();
         if (clickSwal) {
+            if (isAlreadyInProgressMessage(clickSwal)) {
+                moveToNextTargetDate(`이미 예약/진행중(${clickSwal})`);
+                return;
+            }
             logMsg(`선택 제한(${clickSwal}) -> 다음 슬롯 시도`);
             scheduleNextStep(180);
             return;
@@ -858,6 +883,11 @@
 
             const errMsg = checkAndDismissSwal() || lastNativeAlert;
             if (errMsg) {
+                if (isAlreadyInProgressMessage(errMsg)) {
+                    lastNativeAlert = '';
+                    moveToNextTargetDate(`이미 예약/진행중(${errMsg})`);
+                    return;
+                }
                 logMsg(`예약 불가/경합(${errMsg}) -> 다음 슬롯 시도`);
                 scheduleNextStep(180);
                 return;
