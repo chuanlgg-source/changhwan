@@ -51,7 +51,8 @@
         userId: '',
         userPw: '',
         saveCredentials: true,
-        openDateTime: '', // YYYY-MM-DDTHH:MM:SS (비어있으면 즉시 실행)
+        useOpenTimer: false,
+        openDateTime: '', // YYYY-MM-DDTHH:MM:SS
         activeEditSet: 0, // UI에서 편집 중인 세트 인덱스 (0~4)
         targetSets: [],
         fallbackOtherCourts: true,
@@ -231,8 +232,6 @@
         return sets[state.setIndex] || null;
     }
 
-    if (!config.openDateTime) config.openDateTime = getDefaultOpenTimeStr();
-
     // -------------------------------------------------------------------------
     // 네이티브 alert / confirm & SweetAlert2 감지
     // -------------------------------------------------------------------------
@@ -372,15 +371,14 @@
             : ['#calendar button.fc-prev-button', '#calendar .fc-prev-button', '#calendar button[aria-label="prev"]', 'button.fc-prev-button'];
         for (const sel of selectors) {
             const btn = document.querySelector(sel);
-            if (!btn) continue;
+            if (!btn || btn.disabled || btn.classList.contains('fc-state-disabled')) continue;
             btn.click();
-            btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
             return true;
         }
         return false;
     }
 
-    async function ensureTargetMonth(targetMonth) {
+    async function ensureTargetMonth(targetMonth, courtId) {
         if (!targetMonth) return true;
         const [tYear, tMonth] = targetMonth.split('-').map(Number);
         if (!tYear || !tMonth) return true;
@@ -393,25 +391,34 @@
             await sleep(150);
         }
         if (!current) {
-            logMsg('달력 월 헤더(#calendar h2)를 찾지 못했습니다.');
+            logMsg(`달력 월 헤더 미검출 -> /daily/${courtId}/${targetMonth}-01 직접 이동`);
+            window.location.href = `/daily/${courtId}/${targetMonth}-01`;
             return false;
         }
 
         for (let step = 0; step < 6; step++) {
             current = parseDisplayedYearMonth();
-            if (!current) return false;
+            if (!current) break;
             if (current.year === tYear && current.month === tMonth) return true;
 
             const diff = (tYear - current.year) * 12 + (tMonth - current.month);
             const clicked = clickCalendarNavButton(diff > 0);
-            if (!clicked) {
-                logMsg('달력 월 이동(< / >) 버튼을 찾지 못했습니다.');
-                return false;
-            }
+            if (!clicked) break;
             logMsg(`달력 월 이동: ${current.year}-${pad2(current.month)} -> ${tYear}-${pad2(tMonth)}`);
             await sleep(450);
         }
-        return false;
+
+        // 화살표 클릭으로 월 전환이 안 된 경우 URL로 해당 월 1일 직접 이동
+        const after = parseDisplayedYearMonth();
+        if (!after || after.year !== tYear || after.month !== tMonth) {
+            const targetUrl = `/daily/${courtId}/${targetMonth}-01`;
+            if (!window.location.pathname.endsWith(`/${targetMonth}-01`)) {
+                logMsg(`달력 화살표 미반응 -> ${targetMonth} 직접 이동`);
+                window.location.href = targetUrl;
+                return false;
+            }
+        }
+        return true;
     }
 
     function getDayAvailabilityFromCalendar(dateStr) {
@@ -653,8 +660,8 @@
             saveConfig(config, true);
         }
 
-        // 4) 오픈 시간 대기 체크
-        if (config.openDateTime) {
+        // 4) 오픈 시간 대기 체크 (사전 '자동예약 오픈시간 사용' 체크 시에만 동작)
+        if (config.useOpenTimer && config.openDateTime) {
             const openTs = new Date(config.openDateTime).getTime();
             const nowTs = Date.now();
             if (!Number.isNaN(openTs) && nowTs < openTs) {
@@ -668,7 +675,7 @@
 
         const currentSet = getCurrentTargetSet();
         if (!currentSet) {
-            logMsg('모든 예약 목표 세트(최대 10세트) 시도를 완료했거나 활성 세트가 없습니다.');
+            logMsg('모든 예약 목표 세트(최대 5세트) 시도를 완료했거나 활성 세트가 없습니다.');
             stopAutomation();
             return;
         }
@@ -708,7 +715,7 @@
                 window.location.href = `/daily/${currentSet.courtId}`;
                 return;
             }
-            const monthOk = await ensureTargetMonth(currentSet.targetMonth);
+            const monthOk = await ensureTargetMonth(currentSet.targetMonth, currentSet.courtId);
             if (!monthOk) {
                 scheduleNextStep(400);
                 return;
@@ -1074,7 +1081,12 @@
                 </div>
 
                 <div class="gyt-card-dark">
-                    <span class="gyt-label" style="color:#a3e635;">⏰ 자동예약 오픈(실행) 일시 (비우면 즉시 실행)</span>
+                    <div class="gyt-row" style="justify-content:space-between;">
+                        <label style="display:flex;align-items:center;gap:5px;font-size:11px;font-weight:700;color:#a3e635;">
+                            <input id="gyt-use-open-timer" type="checkbox"> ⏰ 자동예약 오픈시간 사용
+                        </label>
+                        <span style="font-size:10px;color:#bbcabf;">체크 해제 시 즉시 실행</span>
+                    </div>
                     <input id="gyt-open-dt" type="datetime-local" step="1">
                 </div>
 
@@ -1176,10 +1188,21 @@
             renderSetsSummary();
         };
 
+        const syncOpenTimerInputState = () => {
+            const enabled = $('gyt-use-open-timer').checked;
+            $('gyt-open-dt').disabled = !enabled;
+            $('gyt-open-dt').style.opacity = enabled ? '1' : '0.45';
+            if (enabled && !$('gyt-open-dt').value) {
+                $('gyt-open-dt').value = getDefaultOpenTimeStr();
+            }
+        };
+
         $('gyt-id').value = config.userId;
         $('gyt-pw').value = config.userPw;
         $('gyt-save-cred').checked = !!config.saveCredentials;
-        $('gyt-open-dt').value = config.openDateTime;
+        $('gyt-use-open-timer').checked = !!config.useOpenTimer;
+        $('gyt-open-dt').value = config.openDateTime || '';
+        syncOpenTimerInputState();
         $('gyt-fb-court').checked = config.fallbackOtherCourts;
         $('gyt-fb-time').checked = config.fallbackOtherTimes;
         $('gyt-repeat').checked = config.repeatAfterPayment;
@@ -1191,6 +1214,8 @@
             config.userId = $('gyt-id').value.trim();
             config.userPw = $('gyt-pw').value;
             config.saveCredentials = $('gyt-save-cred').checked;
+            config.useOpenTimer = $('gyt-use-open-timer').checked;
+            syncOpenTimerInputState();
             config.openDateTime = $('gyt-open-dt').value;
             config.fallbackOtherCourts = $('gyt-fb-court').checked;
             config.fallbackOtherTimes = $('gyt-fb-time').checked;
@@ -1216,7 +1241,7 @@
             });
         });
 
-        ['gyt-id', 'gyt-pw', 'gyt-save-cred', 'gyt-set-enabled', 'gyt-court', 'gyt-month', 'gyt-open-dt', 'gyt-days', 'gyt-times', 'gyt-courts',
+        ['gyt-id', 'gyt-pw', 'gyt-save-cred', 'gyt-use-open-timer', 'gyt-set-enabled', 'gyt-court', 'gyt-month', 'gyt-open-dt', 'gyt-days', 'gyt-times', 'gyt-courts',
             'gyt-fb-court', 'gyt-fb-time', 'gyt-repeat'].forEach((id) => {
             $(id).addEventListener('change', syncConfigFromInputs);
             $(id).addEventListener('input', syncConfigFromInputs);
