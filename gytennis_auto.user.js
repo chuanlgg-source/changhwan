@@ -34,29 +34,19 @@
         '14:00', '16:00', '18:00', '20:00',
     ];
 
-    const MAX_TARGET_SETS = 5;
-
-    function createDefaultTargetSets(defaultMonth) {
-        return Array.from({ length: MAX_TARGET_SETS }, (_, idx) => ({
-            enabled: idx === 0,
-            courtId: '1',
-            targetMonth: defaultMonth,
-            targetDays: idx === 0 ? '1, 2, 3' : '',
-            timePriorities: '06:00, 08:00, 10:00',
-            courtPriorities: '1, 2, 3, 4',
-        }));
-    }
-
     const DEFAULT_CONFIG = {
         userId: '',
         userPw: '',
         saveCredentials: true,
         useOpenTimer: false,
         openDateTime: '', // YYYY-MM-DDTHH:MM:SS
-        activeEditSet: 0, // UI에서 편집 중인 세트 인덱스 (0~4)
-        targetSets: [],
+        courtId: '1',
+        targetMonth: '',
+        targetDays: '1, 2, 3',
+        timePriorities: '06:00, 08:00, 10:00',
+        courtPriorities: '1, 2, 3, 4',
         fallbackOtherCourts: true,
-        fallbackOtherTimes: false,
+        fallbackOtherTimes: true,
         repeatAfterPayment: true,
         retryIntervalMs: 350,
     };
@@ -64,7 +54,6 @@
     const DEFAULT_STATE = {
         running: false,
         phase: 'IDLE', // IDLE | WAITING_OPEN | RESERVING | PAYMENT_WAIT | COMPLETED
-        setIndex: 0,
         dayIndex: 0,
         activeTargetDate: '',
         lockedDates: [], // 일 1회 제한: 결제하기 진행한 날짜("YYYY-MM-DD")는 재시도 불가
@@ -78,13 +67,24 @@
         try {
             const raw = localStorage.getItem(STORAGE_KEY_CFG);
             const parsed = raw ? { ...DEFAULT_CONFIG, ...JSON.parse(raw) } : { ...DEFAULT_CONFIG };
-            if (!Array.isArray(parsed.targetSets) || parsed.targetSets.length === 0) {
-                parsed.targetSets = createDefaultTargetSets(getDefaultTargetMonth());
-            } else if (parsed.targetSets.length !== MAX_TARGET_SETS) {
-                const defaults = createDefaultTargetSets(getDefaultTargetMonth());
-                parsed.targetSets = defaults.map((d, i) => parsed.targetSets[i] || d);
+            // 이전 세트 구조에서 단일 설정으로 마이그레이션
+            if (Array.isArray(parsed.targetSets) && parsed.targetSets.length > 0) {
+                const first = parsed.targetSets.find((s) => s && s.enabled) || parsed.targetSets[0];
+                if (first) {
+                    if (!parsed.courtId) parsed.courtId = first.courtId || '1';
+                    if (!parsed.targetMonth) parsed.targetMonth = first.targetMonth || getDefaultTargetMonth();
+                    if (!parsed.targetDays) parsed.targetDays = first.targetDays || '1, 2, 3';
+                    if (!parsed.timePriorities) parsed.timePriorities = first.timePriorities || '06:00, 08:00, 10:00';
+                    if (!parsed.courtPriorities) parsed.courtPriorities = first.courtPriorities || '1, 2, 3, 4';
+                }
+                delete parsed.targetSets;
+                delete parsed.activeEditSet;
             }
-            if ((parsed.activeEditSet || 0) >= MAX_TARGET_SETS) parsed.activeEditSet = 0;
+            if (!parsed.targetMonth) parsed.targetMonth = getDefaultTargetMonth();
+            // 기본 규칙 수용: 다른코트 순차 / 다른시간 순차 / 결제 후 반복
+            parsed.fallbackOtherCourts = true;
+            parsed.fallbackOtherTimes = true;
+            parsed.repeatAfterPayment = true;
 
             // 세션 임시 계정 정보 병합 (로그인 진행 중 유지용)
             const sCred = sessionStorage.getItem(SESSION_KEY_CRED);
@@ -95,9 +95,7 @@
             }
             return parsed;
         } catch {
-            const cfg = { ...DEFAULT_CONFIG };
-            cfg.targetSets = createDefaultTargetSets(getDefaultTargetMonth());
-            return cfg;
+            return { ...DEFAULT_CONFIG, targetMonth: getDefaultTargetMonth() };
         }
     }
 
@@ -225,13 +223,14 @@
         return `${ym}-${pad2(dayNum)}`;
     }
 
-    function getEnabledSets() {
-        return (config.targetSets || []).filter((s) => s.enabled && parseList(s.targetDays).length > 0);
-    }
-
     function getCurrentTargetSet() {
-        const sets = getEnabledSets();
-        return sets[state.setIndex] || null;
+        return {
+            courtId: config.courtId || '1',
+            targetMonth: config.targetMonth || getDefaultTargetMonth(),
+            targetDays: config.targetDays || '',
+            timePriorities: config.timePriorities || '06:00, 08:00, 10:00',
+            courtPriorities: config.courtPriorities || '1, 2, 3, 4',
+        };
     }
 
     // -------------------------------------------------------------------------
@@ -729,9 +728,10 @@
         }
 
         const currentSet = getCurrentTargetSet();
-        if (!currentSet) {
-            logMsg('모든 예약 목표 세트(최대 5세트) 시도를 완료했거나 활성 세트가 없습니다.');
-            stopAutomation();
+        const targetDays = parseList(currentSet.targetDays).map(Number).filter((n) => n >= 1 && n <= 31);
+        if (targetDays.length === 0 || state.dayIndex >= targetDays.length) {
+            logMsg('모든 목표 일자 예약을 시도했습니다.');
+            stopAutomation(false);
             return;
         }
 
@@ -742,7 +742,7 @@
         if (!isDailyPage && !isRsvPage) {
             state.phase = 'RESERVING';
             saveState(state);
-            logMsg(`[세트 ${state.setIndex + 1}] 코트예약 이동: /daily/${currentSet.courtId}`);
+            logMsg(`코트예약 이동: /daily/${currentSet.courtId}`);
             window.location.href = `/daily/${currentSet.courtId}`;
             return;
         }
@@ -751,23 +751,13 @@
         saveState(state);
         updateUI();
 
-        const targetDays = parseList(currentSet.targetDays).map(Number).filter((n) => n >= 1 && n <= 31);
-        if (targetDays.length === 0 || state.dayIndex >= targetDays.length) {
-            logMsg(`[세트 ${state.setIndex + 1}] 완료 -> 다음 목표 세트로 이동`);
-            state.setIndex += 1;
-            state.dayIndex = 0;
-            saveState(state);
-            scheduleNextStep(180);
-            return;
-        }
-
         const currentTargetDay = targetDays[state.dayIndex];
         const targetDateStr = getTargetDateStr(currentTargetDay, currentSet.targetMonth);
         state.activeTargetDate = targetDateStr;
 
         // 일 1회 이상 예약불가 규칙: 이미 결제하기를 진행한 날짜는 시간대/코트 상관없이 즉시 다음 예정일로 이행
         if (Array.isArray(state.lockedDates) && state.lockedDates.includes(targetDateStr)) {
-            logMsg(`[세트 ${state.setIndex + 1}] ${targetDateStr} 일 1회 제한(결제진행 완료) -> 다음 예정일 이동`);
+            logMsg(`${targetDateStr} 일 1회 제한(결제진행 완료) -> 다음 예정일 이동`);
             state.dayIndex += 1;
             saveState(state);
             scheduleNextStep(50);
@@ -789,14 +779,14 @@
 
             const avail = getDayAvailabilityFromCalendar(targetDateStr);
             if (avail === 0) {
-                logMsg(`[세트 ${state.setIndex + 1}] ${targetDateStr} 가능수 00 -> 다음 목표일 이동`);
+                logMsg(`${targetDateStr} 가능수 00 -> 다음 목표일 이동`);
                 state.dayIndex += 1;
                 saveState(state);
                 scheduleNextStep(150);
                 return;
             }
 
-            logMsg(`[세트 ${state.setIndex + 1}] ${targetDateStr} 예약 화면 진입 (가능수: ${avail ?? '확인중'})`);
+            logMsg(`${targetDateStr} 예약 화면 진입 (가능수: ${avail ?? '확인중'})`);
             window.location.href = `/rsvDaily/${currentSet.courtId}/${targetDateStr}`;
             return;
         }
@@ -804,7 +794,7 @@
         // 7) /rsvDaily/{courtId}/{YYYY-MM-DD} 실제 예약 페이지 처리
         const currentPageDate = getCurrentPageDateStr();
         if (!path.startsWith(`/rsvDaily/${currentSet.courtId}`) || (currentPageDate && currentPageDate !== targetDateStr)) {
-            logMsg(`[세트 ${state.setIndex + 1}] 목표 날짜 전환: ${targetDateStr}`);
+            logMsg(`목표 날짜 전환: ${targetDateStr}`);
             window.location.href = `/rsvDaily/${currentSet.courtId}/${targetDateStr}`;
             return;
         }
@@ -1035,7 +1025,6 @@
 
     function startAutomation() {
         state.running = true;
-        state.setIndex = 0;
         state.dayIndex = 0;
         state.activeTargetDate = '';
         state.lockedDates = [];
@@ -1067,75 +1056,58 @@
         const style = document.createElement('style');
         style.textContent = `
             #gyt-panel {
-                position: fixed; right: 10px; bottom: 10px; z-index: 2147483647;
-                width: 356px; max-width: calc(100vw - 20px); max-height: 82vh;
+                position: fixed; right: 8px; bottom: 8px; z-index: 2147483647;
+                width: 356px; max-width: calc(100vw - 16px); max-height: 58vh;
                 background: #121416; color: #e2e2e5; border: 1px solid #2d3139;
                 border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,0.65);
                 font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-                font-size: 12px; overflow: hidden; display: flex; flex-direction: column;
+                font-size: 11px; overflow: hidden; display: flex; flex-direction: column;
             }
             #gyt-panel.minimized { width: auto; }
             #gyt-panel.minimized #gyt-body { display: none; }
             #gyt-header {
                 display: flex; align-items: center; justify-content: space-between;
-                padding: 9px 12px; background: #1a1c1e; border-bottom: 1px solid #2d3139;
-                font-weight: 800; letter-spacing: -0.02em; gap: 8px;
+                padding: 6px 10px; background: #1a1c1e; border-bottom: 1px solid #2d3139;
+                font-weight: 800; letter-spacing: -0.02em; gap: 6px;
             }
             #gyt-body {
-                padding: 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;
+                padding: 7px 8px; overflow-y: auto; display: flex; flex-direction: column; gap: 5px;
                 background: #121416;
             }
             .gyt-card-dark {
-                background: #1a1c1e; border: 1px solid #2d3139; border-radius: 8px;
-                padding: 8px 9px; display: flex; flex-direction: column; gap: 6px;
+                background: #1a1c1e; border: 1px solid #2d3139; border-radius: 7px;
+                padding: 5px 7px; display: flex; flex-direction: column; gap: 4px;
             }
             .gyt-card-ivory {
-                background: #faf9f6; color: #111315; border: 1px solid #e2e0d8; border-radius: 8px;
-                padding: 9px; display: flex; flex-direction: column; gap: 7px;
+                background: #faf9f6; color: #111315; border: 1px solid #e2e0d8; border-radius: 7px;
+                padding: 6px 7px; display: flex; flex-direction: column; gap: 5px;
             }
-            .gyt-row { display: flex; gap: 6px; align-items: center; }
-            .gyt-col { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
-            .gyt-label { font-size: 10px; font-weight: 700; color: #bbcabf; letter-spacing: 0.02em; }
+            .gyt-row { display: flex; gap: 5px; align-items: center; }
+            .gyt-col { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+            .gyt-label { font-size: 10px; font-weight: 700; color: #bbcabf; letter-spacing: 0.01em; }
             .gyt-card-ivory .gyt-label { color: #3c4a42; }
             #gyt-panel input[type="text"], #gyt-panel input[type="password"],
             #gyt-panel input[type="datetime-local"], #gyt-panel input[type="month"], #gyt-panel select {
-                width: 100%; box-sizing: border-box; padding: 6px 8px;
+                width: 100%; box-sizing: border-box; padding: 4px 6px;
                 background: #0c0e10; color: #faf9f6; border: 1px solid #3c4a42;
-                border-radius: 5px; font-size: 12px; font-weight: 600;
+                border-radius: 5px; font-size: 11px; font-weight: 600;
             }
             .gyt-card-ivory input[type="text"], .gyt-card-ivory input[type="password"],
             .gyt-card-ivory input[type="month"], .gyt-card-ivory select {
                 background: #ffffff; color: #111315; border: 1px solid #c9c7be;
             }
-            .gyt-pills {
-                display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px;
-            }
-            .gyt-pill {
-                position: relative; padding: 5px 0; border-radius: 5px; border: 1px solid #2d3139;
-                background: #0c0e10; color: #bbcabf; font-family: "JetBrains Mono", monospace;
-                font-size: 11px; font-weight: 700; cursor: pointer; text-align: center;
-            }
-            .gyt-pill.active {
-                background: #a3e635; color: #111315; border-color: #a3e635;
-            }
-            .gyt-pill .gyt-dot {
-                position: absolute; top: 3px; right: 4px; width: 5px; height: 5px;
-                border-radius: 99px; background: #10b981; display: none;
-            }
-            .gyt-pill.enabled .gyt-dot { display: block; }
-            .gyt-pill.active.enabled .gyt-dot { background: #003824; }
             .gyt-btn {
-                padding: 7px 10px; border: 1px solid transparent; border-radius: 6px; cursor: pointer;
-                font-weight: 800; font-size: 12px; letter-spacing: -0.01em;
+                padding: 5px 8px; border: 1px solid transparent; border-radius: 6px; cursor: pointer;
+                font-weight: 800; font-size: 11px; letter-spacing: -0.01em;
             }
             .gyt-btn-volt { background: #a3e635; color: #111315; border-color: #83c300; }
             .gyt-btn-danger { background: #1a1c1e; color: #ffb4ab; border-color: #93000a; }
             .gyt-btn-secondary { background: #282a2c; color: #e2e2e5; border-color: #3c4a42; }
             .gyt-btn-warn { background: #10b981; color: #002113; border-color: #4edea3; }
             #gyt-log {
-                background: #0c0e10; border: 1px solid #2d3139; border-radius: 6px;
-                padding: 7px 9px; font-family: "JetBrains Mono", monospace; font-variant-numeric: tabular-nums;
-                font-size: 11px; color: #4edea3; word-break: break-all; line-height: 1.4;
+                background: #0c0e10; border: 1px solid #2d3139; border-radius: 5px;
+                padding: 4px 7px; font-family: "JetBrains Mono", monospace; font-variant-numeric: tabular-nums;
+                font-size: 10px; color: #4edea3; word-break: break-all; line-height: 1.3;
             }
         `;
         document.head.appendChild(style);
@@ -1148,51 +1120,29 @@
             <div id="gyt-header">
                 <span style="color:#faf9f6;">🎾 <span style="color:#a3e635;">SAGA</span> 고양테니스</span>
                 <div class="gyt-row">
-                    <span id="gyt-badge" style="font-family:monospace;font-size:10px;font-weight:700;padding:2px 8px;border-radius:99px;background:#0f766e;color:#4edea3;">대기</span>
-                    <button id="gyt-toggle-min" class="gyt-btn gyt-btn-secondary" style="padding:2px 8px;">_</button>
+                    <span id="gyt-badge" style="font-family:monospace;font-size:10px;font-weight:700;padding:1px 7px;border-radius:99px;background:#0f766e;color:#4edea3;">대기</span>
+                    <button id="gyt-toggle-min" class="gyt-btn gyt-btn-secondary" style="padding:1px 7px;">_</button>
                 </div>
             </div>
             <div id="gyt-body">
                 <div class="gyt-card-dark">
                     <div class="gyt-row">
-                        <div class="gyt-col">
-                            <span class="gyt-label">회원아이디</span>
-                            <input id="gyt-id" type="text" placeholder="회원아이디">
-                        </div>
-                        <div class="gyt-col">
-                            <span class="gyt-label">비밀번호</span>
-                            <input id="gyt-pw" type="password" placeholder="비밀번호">
-                        </div>
-                    </div>
-                    <div class="gyt-row" style="justify-content:space-between;">
-                        <label style="display:flex;align-items:center;gap:5px;font-size:11px;font-weight:700;color:#4edea3;">
-                            <input id="gyt-save-cred" type="checkbox"> 계정저장하기 (정상 로그인 시 기기 저장)
+                        <input id="gyt-id" type="text" placeholder="회원아이디" style="flex:1.1;">
+                        <input id="gyt-pw" type="password" placeholder="비밀번호" style="flex:1.1;">
+                        <label style="display:flex;align-items:center;gap:3px;font-size:10px;font-weight:700;color:#4edea3;white-space:nowrap;">
+                            <input id="gyt-save-cred" type="checkbox"> 저장
                         </label>
-                        <button id="gyt-close-pop" class="gyt-btn gyt-btn-secondary" style="padding:4px 8px;font-size:11px;">팝업닫기</button>
+                        <button id="gyt-close-pop" class="gyt-btn gyt-btn-secondary" style="padding:4px 6px;font-size:10px;white-space:nowrap;">팝업닫기</button>
                     </div>
-                </div>
-
-                <div class="gyt-card-dark">
-                    <div class="gyt-row" style="justify-content:space-between;">
-                        <label style="display:flex;align-items:center;gap:5px;font-size:11px;font-weight:700;color:#a3e635;">
-                            <input id="gyt-use-open-timer" type="checkbox"> ⏰ 자동예약 오픈시간 사용
+                    <div class="gyt-row">
+                        <label style="display:flex;align-items:center;gap:4px;font-size:10px;font-weight:700;color:#a3e635;white-space:nowrap;">
+                            <input id="gyt-use-open-timer" type="checkbox"> ⏰ 오픈시간
                         </label>
-                        <span style="font-size:10px;color:#bbcabf;">체크 해제 시 즉시 실행</span>
+                        <input id="gyt-open-dt" type="datetime-local" step="1" style="flex:1;">
                     </div>
-                    <input id="gyt-open-dt" type="datetime-local" step="1">
                 </div>
 
                 <div class="gyt-card-ivory">
-                    <div class="gyt-row" style="justify-content:space-between;">
-                        <span class="gyt-label" style="font-size:11px;color:#111315;">예약 목표 세트 (1~5)</span>
-                        <label style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:700;color:#003824;">
-                            <input id="gyt-set-enabled" type="checkbox"> 이 세트 사용
-                        </label>
-                    </div>
-                    <div id="gyt-set-pills" class="gyt-pills">
-                        ${Array.from({ length: MAX_TARGET_SETS }, (_, i) => `<button type="button" class="gyt-pill" data-set="${i}">${i + 1}<span class="gyt-dot"></span></button>`).join('')}
-                    </div>
-                    <input id="gyt-set-idx" type="hidden" value="0">
                     <div class="gyt-row">
                         <div class="gyt-col">
                             <span class="gyt-label">1) 코트명</span>
@@ -1205,27 +1155,20 @@
                             <input id="gyt-month" type="month">
                         </div>
                     </div>
-                    <div class="gyt-col">
-                        <span class="gyt-label">3) 예약 일(날짜, 쉼표 구분 우선순위)</span>
-                        <input id="gyt-days" type="text" placeholder="예: 5, 6, 12, 13">
-                    </div>
                     <div class="gyt-row">
-                        <div class="gyt-col">
-                            <span class="gyt-label">4) 예약 시(시간)</span>
-                            <input id="gyt-times" type="text" placeholder="06:00, 08:00, 10:00">
+                        <div class="gyt-col" style="flex:1.1;">
+                            <span class="gyt-label">3) 예약 일</span>
+                            <input id="gyt-days" type="text" placeholder="5, 6, 12">
                         </div>
-                        <div class="gyt-col">
+                        <div class="gyt-col" style="flex:1.2;">
+                            <span class="gyt-label">4) 예약 시</span>
+                            <input id="gyt-times" type="text" placeholder="06:00, 08:00">
+                        </div>
+                        <div class="gyt-col" style="flex:0.8;">
                             <span class="gyt-label">5) 코트번호</span>
-                            <input id="gyt-courts" type="text" placeholder="1, 2, 3, 4">
+                            <input id="gyt-courts" type="text" placeholder="1, 2, 3">
                         </div>
                     </div>
-                    <div id="gyt-sets-summary" style="font-size:10px;font-weight:600;color:#3c4a42;background:#efeeeb;padding:5px 7px;border-radius:5px;border:1px solid #e2e0d8;line-height:1.35;"></div>
-                </div>
-
-                <div class="gyt-row" style="flex-wrap:wrap;gap:8px;font-size:11px;padding:2px 2px;color:#bbcabf;">
-                    <label><input id="gyt-fb-court" type="checkbox"> 다른코트 순차</label>
-                    <label><input id="gyt-fb-time" type="checkbox"> 다른시간 순차</label>
-                    <label><input id="gyt-repeat" type="checkbox"> 결제후 반복</label>
                 </div>
 
                 <div id="gyt-log">${state.lastLog}</div>
@@ -1235,50 +1178,11 @@
                     <button id="gyt-stop" class="gyt-btn gyt-btn-danger" style="flex:1;">■ 중지</button>
                 </div>
                 <button id="gyt-resume-pay" class="gyt-btn gyt-btn-warn" style="display:none;">✅ 결제완료 → 다음 예약 계속</button>
-                <button id="gyt-inspect" class="gyt-btn gyt-btn-secondary">🔍 현재 페이지 DOM 점검 (콘솔)</button>
             </div>
         `;
         document.body.appendChild(panel);
 
         const $ = (id) => document.getElementById(id);
-
-        const renderSetsSummary = () => {
-            const pills = panel.querySelectorAll('.gyt-pill');
-            const editIdx = Number($('gyt-set-idx').value) || 0;
-            pills.forEach((btn, i) => {
-                const s = config.targetSets[i];
-                btn.classList.toggle('active', i === editIdx);
-                btn.classList.toggle('enabled', !!(s && s.enabled));
-            });
-
-            const sumEl = $('gyt-sets-summary');
-            if (!sumEl) return;
-            const active = (config.targetSets || [])
-                .map((s, idx) => ({ s, idx }))
-                .filter(({ s }) => s.enabled);
-            if (active.length === 0) {
-                sumEl.textContent = '활성 세트 없음 (위 "이 세트 사용" 체크 필요)';
-                return;
-            }
-            sumEl.textContent = active
-                .map(({ s, idx }) => {
-                    const cName = COURTS.find((c) => c.id === String(s.courtId))?.name || `코트${s.courtId}`;
-                    return `[${idx + 1}] ${cName} ${s.targetMonth || '-'} (${s.targetDays || '-'}일 / ${s.timePriorities || '-'} / ${s.courtPriorities || '-'}번)`;
-                })
-                .join(' · ');
-        };
-
-        const loadSetToInputs = (idx) => {
-            const s = config.targetSets[idx] || config.targetSets[0];
-            $('gyt-set-idx').value = String(idx);
-            $('gyt-set-enabled').checked = !!s.enabled;
-            $('gyt-court').value = s.courtId || '1';
-            $('gyt-month').value = s.targetMonth || getDefaultTargetMonth();
-            $('gyt-days').value = s.targetDays || '';
-            $('gyt-times').value = s.timePriorities || '06:00, 08:00, 10:00';
-            $('gyt-courts').value = s.courtPriorities || '1, 2, 3, 4';
-            renderSetsSummary();
-        };
 
         const syncOpenTimerInputState = () => {
             const enabled = $('gyt-use-open-timer').checked;
@@ -1295,46 +1199,31 @@
         $('gyt-use-open-timer').checked = !!config.useOpenTimer;
         $('gyt-open-dt').value = config.openDateTime || '';
         syncOpenTimerInputState();
-        $('gyt-fb-court').checked = config.fallbackOtherCourts;
-        $('gyt-fb-time').checked = config.fallbackOtherTimes;
-        $('gyt-repeat').checked = config.repeatAfterPayment;
-        loadSetToInputs(config.activeEditSet || 0);
+        $('gyt-court').value = config.courtId || '1';
+        $('gyt-month').value = config.targetMonth || getDefaultTargetMonth();
+        $('gyt-days').value = config.targetDays || '';
+        $('gyt-times').value = config.timePriorities || '06:00, 08:00, 10:00';
+        $('gyt-courts').value = config.courtPriorities || '1, 2, 3, 4';
 
         const syncConfigFromInputs = () => {
-            const idx = Number($('gyt-set-idx').value) || 0;
-            config.activeEditSet = idx;
             config.userId = $('gyt-id').value.trim();
             config.userPw = $('gyt-pw').value;
             config.saveCredentials = $('gyt-save-cred').checked;
             config.useOpenTimer = $('gyt-use-open-timer').checked;
             syncOpenTimerInputState();
             config.openDateTime = $('gyt-open-dt').value;
-            config.fallbackOtherCourts = $('gyt-fb-court').checked;
-            config.fallbackOtherTimes = $('gyt-fb-time').checked;
-            config.repeatAfterPayment = $('gyt-repeat').checked;
-            config.targetSets[idx] = {
-                enabled: $('gyt-set-enabled').checked,
-                courtId: $('gyt-court').value,
-                targetMonth: $('gyt-month').value,
-                targetDays: $('gyt-days').value,
-                timePriorities: $('gyt-times').value,
-                courtPriorities: $('gyt-courts').value,
-            };
+            config.courtId = $('gyt-court').value;
+            config.targetMonth = $('gyt-month').value;
+            config.targetDays = $('gyt-days').value;
+            config.timePriorities = $('gyt-times').value;
+            config.courtPriorities = $('gyt-courts').value;
+            config.fallbackOtherCourts = true;
+            config.fallbackOtherTimes = true;
+            config.repeatAfterPayment = true;
             saveConfig(config, false);
-            renderSetsSummary();
         };
 
-        panel.querySelectorAll('.gyt-pill').forEach((btn) => {
-            btn.addEventListener('click', () => {
-                const idx = Number(btn.dataset.set) || 0;
-                config.activeEditSet = idx;
-                saveConfig(config, false);
-                loadSetToInputs(idx);
-            });
-        });
-
-        ['gyt-id', 'gyt-pw', 'gyt-save-cred', 'gyt-use-open-timer', 'gyt-set-enabled', 'gyt-court', 'gyt-month', 'gyt-open-dt', 'gyt-days', 'gyt-times', 'gyt-courts',
-            'gyt-fb-court', 'gyt-fb-time', 'gyt-repeat'].forEach((id) => {
+        ['gyt-id', 'gyt-pw', 'gyt-save-cred', 'gyt-use-open-timer', 'gyt-court', 'gyt-month', 'gyt-open-dt', 'gyt-days', 'gyt-times', 'gyt-courts'].forEach((id) => {
             $(id).addEventListener('change', syncConfigFromInputs);
             $(id).addEventListener('input', syncConfigFromInputs);
         });
@@ -1359,25 +1248,6 @@
             state.running = true;
             saveState(state);
             window.location.href = '/';
-        });
-
-        $('gyt-inspect').addEventListener('click', () => {
-            const ym = parseDisplayedYearMonth();
-            const ensdat = parseEnsdatMap();
-            const grid = parseWholeTableGrid();
-            console.log('=== GYT DOM INSPECTION ===', {
-                url: window.location.href,
-                loggedIn: isLoggedIn(),
-                yearMonth: ym,
-                ensdatDaysCount: ensdat ? ensdat.size : 0,
-                wholeTableSrv: document.querySelector('table.wholeTable')?.dataset?.srv || null,
-                gridSummary: grid ? {
-                    courts: grid.courtCols.map((c) => c.courtNo),
-                    rows: grid.slots.length,
-                    availableCount: grid.slots.reduce((acc, r) => acc + r.cells.filter((c) => c.available).length, 0),
-                } : null,
-            });
-            logMsg('콘솔(F12)에 현재 페이지 DOM 진단 결과를 출력했습니다.');
         });
 
         updateUI();
