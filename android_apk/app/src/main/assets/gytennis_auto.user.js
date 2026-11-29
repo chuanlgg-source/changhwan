@@ -881,12 +881,21 @@
     }
 
     function findPaySubmitButton() {
-        const candidates = document.querySelectorAll('button, input[type="button"], input[type="submit"], a.btn, a, span.btn, div.btn');
-        for (const el of candidates) {
+        const primarySelectors = 'button, input[type="button"], input[type="submit"], a, [role="button"], [onclick]';
+        for (const el of document.querySelectorAll(primarySelectors)) {
             if (el.closest('#gyt-panel') || !isElementVisible(el)) continue;
             const txt = (el.textContent || el.value || '').replace(/\s+/g, '').trim();
-            if (txt === '결제하기' || txt.includes('결제하기') || txt === '결제진행' || txt.includes('결제요청')) {
+            if (txt === '결제하기' || txt === '결제진행' || txt === '결제요청' ||
+                (txt.includes('결제하기') && txt.length <= 20)) {
                 return el;
+            }
+        }
+        // Fallback: div / span / p / strong / label 등 비표준 버튼 요소 탐색
+        for (const el of document.querySelectorAll('div, span, p, strong, b, label')) {
+            if (el.closest('#gyt-panel') || !isElementVisible(el)) continue;
+            const txt = (el.textContent || '').replace(/\s+/g, '').trim();
+            if (txt === '결제하기' || txt === '결제진행') {
+                return el.closest('button, a, [role="button"], [onclick]') || el;
             }
         }
         return null;
@@ -975,13 +984,16 @@
         runAutomationStep();
     }
 
-    function stopAutomation() {
+    function stopAutomation(goHome = false) {
         state.running = false;
         state.phase = 'IDLE';
         if (countdownTimer) clearInterval(countdownTimer);
         if (actionTimer) clearTimeout(actionTimer);
-        saveState(state);
+        logMsg('중지됨');
         updateUI();
+        if (goHome && window.location.pathname !== '/') {
+            window.location.href = '/';
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -1276,7 +1288,7 @@
             syncConfigFromInputs();
             startAutomation();
         });
-        $('gyt-stop').addEventListener('click', stopAutomation);
+        $('gyt-stop').addEventListener('click', () => stopAutomation(true));
 
         $('gyt-resume-pay').addEventListener('click', () => {
             state.completedCount += 1;
