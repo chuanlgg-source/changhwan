@@ -28,7 +28,7 @@ from selenium.webdriver.common.by import By
 
 BASE_URL = "https://www.gytennis.or.kr"
 ALL_TIME_SLOTS = ["06:00", "08:00", "10:00", "12:00", "14:00", "16:00", "18:00", "20:00"]
-MAX_TARGET_SETS = 10
+MAX_TARGET_SETS = 5
 
 
 def log(msg: str) -> None:

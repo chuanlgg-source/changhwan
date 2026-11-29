@@ -5,7 +5,7 @@
   "fallback_other_times": true,
   "repeat_after_payment": true,
   "retry_interval_sec": 0.35,
-  "max_sets": 10,
+  "max_sets": 5,
   "targets": [
     {
       "enabled": true,

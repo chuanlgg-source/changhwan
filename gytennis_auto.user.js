@@ -14,6 +14,7 @@
 
     const STORAGE_KEY_CFG = 'gyt_auto_config_v1';
     const STORAGE_KEY_STATE = 'gyt_auto_state_v1';
+    const SESSION_KEY_CRED = 'gyt_session_cred_v1';
 
     const COURTS = [
         { id: '1', name: '대화코트' },
@@ -33,7 +34,7 @@
         '14:00', '16:00', '18:00', '20:00',
     ];
 
-    const MAX_TARGET_SETS = 10;
+    const MAX_TARGET_SETS = 5;
 
     function createDefaultTargetSets(defaultMonth) {
         return Array.from({ length: MAX_TARGET_SETS }, (_, idx) => ({
@@ -49,8 +50,9 @@
     const DEFAULT_CONFIG = {
         userId: '',
         userPw: '',
+        saveCredentials: true,
         openDateTime: '', // YYYY-MM-DDTHH:MM:SS (비어있으면 즉시 실행)
-        activeEditSet: 0, // UI에서 편집 중인 세트 인덱스 (0~9)
+        activeEditSet: 0, // UI에서 편집 중인 세트 인덱스 (0~4)
         targetSets: [],
         fallbackOtherCourts: true,
         fallbackOtherTimes: true,
@@ -73,8 +75,20 @@
         try {
             const raw = localStorage.getItem(STORAGE_KEY_CFG);
             const parsed = raw ? { ...DEFAULT_CONFIG, ...JSON.parse(raw) } : { ...DEFAULT_CONFIG };
-            if (!Array.isArray(parsed.targetSets) || parsed.targetSets.length !== MAX_TARGET_SETS) {
+            if (!Array.isArray(parsed.targetSets) || parsed.targetSets.length === 0) {
                 parsed.targetSets = createDefaultTargetSets(getDefaultTargetMonth());
+            } else if (parsed.targetSets.length !== MAX_TARGET_SETS) {
+                const defaults = createDefaultTargetSets(getDefaultTargetMonth());
+                parsed.targetSets = defaults.map((d, i) => parsed.targetSets[i] || d);
+            }
+            if ((parsed.activeEditSet || 0) >= MAX_TARGET_SETS) parsed.activeEditSet = 0;
+
+            // 세션 임시 계정 정보 병합 (로그인 진행 중 유지용)
+            const sCred = sessionStorage.getItem(SESSION_KEY_CRED);
+            if (sCred) {
+                const { userId, userPw } = JSON.parse(sCred);
+                if (!parsed.userId && userId) parsed.userId = userId;
+                if (!parsed.userPw && userPw) parsed.userPw = userPw;
             }
             return parsed;
         } catch {
@@ -84,8 +98,32 @@
         }
     }
 
-    function saveConfig(cfg) {
-        localStorage.setItem(STORAGE_KEY_CFG, JSON.stringify(cfg));
+    function saveConfig(cfg, persistCredentialsNow = false) {
+        const toStore = { ...cfg };
+        // 계정저장하기가 꺼져 있거나 아직 정상 로그인 전이면 localStorage에는 계정을 비워둠
+        if (!cfg.saveCredentials) {
+            toStore.userId = '';
+            toStore.userPw = '';
+        } else if (!persistCredentialsNow) {
+            // 기존에 이미 저장된 계정이 있으면 유지, 없으면 정상 로그인 성공 시점에 저장
+            try {
+                const prev = JSON.parse(localStorage.getItem(STORAGE_KEY_CFG) || '{}');
+                if (!prev.userId && !prev.userPw) {
+                    toStore.userId = '';
+                    toStore.userPw = '';
+                }
+            } catch {
+                toStore.userId = '';
+                toStore.userPw = '';
+            }
+        }
+        localStorage.setItem(STORAGE_KEY_CFG, JSON.stringify(toStore));
+
+        if (cfg.userId || cfg.userPw) {
+            sessionStorage.setItem(SESSION_KEY_CRED, JSON.stringify({ userId: cfg.userId, userPw: cfg.userPw }));
+        } else {
+            sessionStorage.removeItem(SESSION_KEY_CRED);
+        }
     }
 
     function loadState() {
@@ -314,18 +352,32 @@
     }
 
     function parseDisplayedYearMonth() {
-        const fcHeader = document.querySelector('#calendar .fc-toolbar .fc-center h2');
-        if (fcHeader) {
-            const m = (fcHeader.textContent || '').match(/(\d{4})\s*[.\-년]\s*(\d{1,2})\s*월?/);
-            if (m) return { year: Number(m[1]), month: Number(m[2]), el: fcHeader };
-        }
-        const candidates = document.querySelectorAll('h2, h3, h4, .cal_title, .calendar_title');
-        for (const el of candidates) {
-            if (el.closest('#gyt-panel')) continue;
+        const fcSelectors = [
+            '#calendar .fc-toolbar .fc-center h2',
+            '#calendar .fc-toolbar-title',
+            '#calendar h2',
+        ];
+        for (const sel of fcSelectors) {
+            const el = document.querySelector(sel);
+            if (!el) continue;
             const m = (el.textContent || '').trim().match(/(\d{4})\s*[.\-년]\s*(\d{1,2})\s*월?/);
             if (m) return { year: Number(m[1]), month: Number(m[2]), el };
         }
         return null;
+    }
+
+    function clickCalendarNavButton(isNext) {
+        const selectors = isNext
+            ? ['#calendar button.fc-next-button', '#calendar .fc-next-button', '#calendar button[aria-label="next"]', 'button.fc-next-button']
+            : ['#calendar button.fc-prev-button', '#calendar .fc-prev-button', '#calendar button[aria-label="prev"]', 'button.fc-prev-button'];
+        for (const sel of selectors) {
+            const btn = document.querySelector(sel);
+            if (!btn) continue;
+            btn.click();
+            btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+            return true;
+        }
+        return false;
     }
 
     async function ensureTargetMonth(targetMonth) {
@@ -333,22 +385,31 @@
         const [tYear, tMonth] = targetMonth.split('-').map(Number);
         if (!tYear || !tMonth) return true;
 
+        // FullCalendar 초기화 대기 (최대 2.5초)
+        let current = null;
+        for (let w = 0; w < 16; w++) {
+            current = parseDisplayedYearMonth();
+            if (current) break;
+            await sleep(150);
+        }
+        if (!current) {
+            logMsg('달력 월 헤더(#calendar h2)를 찾지 못했습니다.');
+            return false;
+        }
+
         for (let step = 0; step < 6; step++) {
-            const current = parseDisplayedYearMonth();
-            if (!current) return true;
+            current = parseDisplayedYearMonth();
+            if (!current) return false;
             if (current.year === tYear && current.month === tMonth) return true;
 
             const diff = (tYear - current.year) * 12 + (tMonth - current.month);
-            const btn = diff > 0
-                ? document.querySelector('#calendar button.fc-next-button, button[aria-label="next"]')
-                : document.querySelector('#calendar button.fc-prev-button, button[aria-label="prev"]');
-            if (!btn) {
+            const clicked = clickCalendarNavButton(diff > 0);
+            if (!clicked) {
                 logMsg('달력 월 이동(< / >) 버튼을 찾지 못했습니다.');
                 return false;
             }
             logMsg(`달력 월 이동: ${current.year}-${pad2(current.month)} -> ${tYear}-${pad2(tMonth)}`);
-            btn.click();
-            await sleep(350);
+            await sleep(450);
         }
         return false;
     }
@@ -587,6 +648,11 @@
             return;
         }
 
+        // 정상 로그인 확인 시 '계정저장하기'가 켜져 있으면 핸드폰 내부(localStorage)에 영구 저장
+        if (config.saveCredentials && (config.userId || config.userPw)) {
+            saveConfig(config, true);
+        }
+
         // 4) 오픈 시간 대기 체크
         if (config.openDateTime) {
             const openTs = new Date(config.openDateTime).getTime();
@@ -642,7 +708,11 @@
                 window.location.href = `/daily/${currentSet.courtId}`;
                 return;
             }
-            await ensureTargetMonth(currentSet.targetMonth);
+            const monthOk = await ensureTargetMonth(currentSet.targetMonth);
+            if (!monthOk) {
+                scheduleNextStep(400);
+                return;
+            }
 
             const avail = getDayAvailabilityFromCalendar(targetDateStr);
             if (avail === 0) {
@@ -995,12 +1065,11 @@
                             <input id="gyt-pw" type="password" placeholder="비밀번호">
                         </div>
                     </div>
-                    <div class="gyt-row">
-                        <label class="gyt-btn gyt-btn-secondary" style="flex:1;text-align:center;">
-                            📂 PWD.txt 불러오기
-                            <input id="gyt-pwd-file" type="file" accept=".txt" style="display:none;">
+                    <div class="gyt-row" style="justify-content:space-between;">
+                        <label style="display:flex;align-items:center;gap:5px;font-size:11px;font-weight:700;color:#4edea3;">
+                            <input id="gyt-save-cred" type="checkbox"> 계정저장하기 (정상 로그인 시 기기 저장)
                         </label>
-                        <button id="gyt-close-pop" class="gyt-btn gyt-btn-secondary">팝업닫기</button>
+                        <button id="gyt-close-pop" class="gyt-btn gyt-btn-secondary" style="padding:4px 8px;font-size:11px;">팝업닫기</button>
                     </div>
                 </div>
 
@@ -1011,7 +1080,7 @@
 
                 <div class="gyt-card-ivory">
                     <div class="gyt-row" style="justify-content:space-between;">
-                        <span class="gyt-label" style="font-size:11px;color:#111315;">예약 목표 세트 (1~10)</span>
+                        <span class="gyt-label" style="font-size:11px;color:#111315;">예약 목표 세트 (1~5)</span>
                         <label style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:700;color:#003824;">
                             <input id="gyt-set-enabled" type="checkbox"> 이 세트 사용
                         </label>
@@ -1109,6 +1178,7 @@
 
         $('gyt-id').value = config.userId;
         $('gyt-pw').value = config.userPw;
+        $('gyt-save-cred').checked = !!config.saveCredentials;
         $('gyt-open-dt').value = config.openDateTime;
         $('gyt-fb-court').checked = config.fallbackOtherCourts;
         $('gyt-fb-time').checked = config.fallbackOtherTimes;
@@ -1120,6 +1190,7 @@
             config.activeEditSet = idx;
             config.userId = $('gyt-id').value.trim();
             config.userPw = $('gyt-pw').value;
+            config.saveCredentials = $('gyt-save-cred').checked;
             config.openDateTime = $('gyt-open-dt').value;
             config.fallbackOtherCourts = $('gyt-fb-court').checked;
             config.fallbackOtherTimes = $('gyt-fb-time').checked;
@@ -1132,7 +1203,7 @@
                 timePriorities: $('gyt-times').value,
                 courtPriorities: $('gyt-courts').value,
             };
-            saveConfig(config);
+            saveConfig(config, false);
             renderSetsSummary();
         };
 
@@ -1140,27 +1211,15 @@
             btn.addEventListener('click', () => {
                 const idx = Number(btn.dataset.set) || 0;
                 config.activeEditSet = idx;
-                saveConfig(config);
+                saveConfig(config, false);
                 loadSetToInputs(idx);
             });
         });
 
-        ['gyt-id', 'gyt-pw', 'gyt-set-enabled', 'gyt-court', 'gyt-month', 'gyt-open-dt', 'gyt-days', 'gyt-times', 'gyt-courts',
+        ['gyt-id', 'gyt-pw', 'gyt-save-cred', 'gyt-set-enabled', 'gyt-court', 'gyt-month', 'gyt-open-dt', 'gyt-days', 'gyt-times', 'gyt-courts',
             'gyt-fb-court', 'gyt-fb-time', 'gyt-repeat'].forEach((id) => {
             $(id).addEventListener('change', syncConfigFromInputs);
             $(id).addEventListener('input', syncConfigFromInputs);
-        });
-
-        $('gyt-pwd-file').addEventListener('change', async (e) => {
-            const file = e.target.files?.[0];
-            if (!file) return;
-            const text = await file.text();
-            const idMatch = text.match(/회원아이디\s*[:=]\s*(\S+)/);
-            const pwMatch = text.match(/비밀번호\s*[:=]\s*(\S+)/);
-            if (idMatch) $('gyt-id').value = idMatch[1];
-            if (pwMatch) $('gyt-pw').value = pwMatch[1];
-            syncConfigFromInputs();
-            logMsg('PWD.txt 계정 정보 불러오기 완료');
         });
 
         $('gyt-toggle-min').addEventListener('click', () => {
