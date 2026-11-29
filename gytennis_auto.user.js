@@ -56,7 +56,7 @@
         activeEditSet: 0, // UI에서 편집 중인 세트 인덱스 (0~4)
         targetSets: [],
         fallbackOtherCourts: true,
-        fallbackOtherTimes: true,
+        fallbackOtherTimes: false,
         repeatAfterPayment: true,
         retryIntervalMs: 350,
     };
@@ -491,6 +491,21 @@
         return td.querySelector('a, button, label, .public-empty-slot') || td;
     }
 
+    function normalizeTimeKey(str) {
+        const cleaned = (str || '').replace(/\s+/g, '');
+        // PC("06:00 ~ 08:00"), 모바일("06 ~ 08"), 사용자 입력("06:00", "6", "06") 모두 "06:00"으로 정규화
+        const m = cleaned.match(/(\d{1,2})(?::\d{2})?/);
+        if (!m) return '';
+        const h = Number(m[1]);
+        if (Number.isNaN(h) || h < 0 || h > 23) return '';
+        return `${pad2(h)}:00`;
+    }
+
+    function normalizeCourtNo(str) {
+        const m = (str || '').match(/(\d+)/);
+        return m ? String(Number(m[1])) : '';
+    }
+
     function parseWholeTableGrid() {
         const wholeTable = document.querySelector('table.wholeTable');
         if (!wholeTable) return null;
@@ -501,13 +516,9 @@
         const outerCells = Array.from(outerRow.children).filter((el) => el.tagName === 'TD' || el.tagName === 'TH');
         if (outerCells.length < 2) return null;
 
-        // 첫 번째 열: 시간 목록 (table.custom td.wide)
+        // 첫 번째 열: 시간 목록 (table.custom td.wide) — PC("06:00 ~ 08:00") 및 모바일("06 ~ 08") 모두 지원
         const timeRows = Array.from(outerCells[0].querySelectorAll('td.wide'));
-        const timeKeys = timeRows.map((td) => {
-            const txt = (td.textContent || '').replace(/\s+/g, '');
-            const m = txt.match(/(\d{2}:\d{2})/);
-            return m ? m[1] : '';
-        }).filter(Boolean);
+        const timeKeys = timeRows.map((td) => normalizeTimeKey(td.textContent)).filter(Boolean);
 
         if (timeKeys.length === 0) return null;
 
@@ -520,8 +531,7 @@
             if (!innerTbl) continue;
             const courtHeader = innerTbl.querySelector('td.courtTag, th.courtTag');
             const headerTxt = (courtHeader?.textContent || '').trim();
-            const numMatch = headerTxt.match(/(\d+)/);
-            const courtNo = numMatch ? numMatch[1] : String(c);
+            const courtNo = normalizeCourtNo(headerTxt) || String(c);
             courtCols.push({ courtNo, label: headerTxt });
 
             const resTds = Array.from(innerTbl.querySelectorAll('td.resTag'));
@@ -573,7 +583,8 @@
             logMsg(`안내창: ${swalText}`);
             if (swalText.includes('예약 가능한 시간이 아닙니다')) {
                 await sleep(config.retryIntervalMs);
-                window.location.href = `/daily/${config.courtId}`;
+                const firstSet = getCurrentTargetSet();
+                window.location.href = `/daily/${firstSet ? firstSet.courtId : '1'}`;
                 return;
             }
             if (swalText.includes('진행중') || swalText.includes('이미') || swalText.includes('불가')) {
@@ -583,7 +594,7 @@
 
         const path = window.location.pathname;
 
-        // 2) 일일예약 주문/결제 화면 -> 결제하기 버튼 클릭 -> 결제창 전환
+        // 2) 코트선택/결제예정 상세내역(주문/결제) 화면 -> 결제하기 버튼 클릭 -> 결제창 전환
         if (isOrderCheckoutPage(path)) {
             if (hasActivePaymentGatewayUI()) {
                 state.phase = 'PAYMENT_WAIT';
@@ -603,7 +614,7 @@
                         chk.click();
                     }
                 });
-                logMsg('일일예약 주문/결제 화면 감지 -> 결제하기 버튼 클릭!');
+                logMsg('결제예정 상세내역(주문/결제) 화면 감지 -> 결제하기 버튼 클릭!');
                 payBtn.click();
                 state.phase = 'PAYMENT_WAIT';
                 saveState(state);
@@ -611,6 +622,10 @@
                 notifyUserPayment();
                 return;
             }
+            // 결제예정 상세내역 화면인데 버튼이 아직 로딩 중이면 /daily로 튕기지 않고 대기
+            logMsg('결제예정 상세내역 화면 대기 중(결제하기 버튼 탐색)...');
+            scheduleNextStep(400);
+            return;
         }
 
         // 2-1) 결제창 / 결제 완료 페이지 판별
@@ -835,8 +850,8 @@
     }
 
     function pickBestSlot(dateStr, grid, currentSet) {
-        const timePrefs = parseList(currentSet.timePriorities);
-        const courtPrefs = parseList(currentSet.courtPriorities);
+        const timePrefs = parseList(currentSet.timePriorities).map(normalizeTimeKey).filter(Boolean);
+        const courtPrefs = parseList(currentSet.courtPriorities).map(normalizeCourtNo).filter(Boolean);
         const attempted = new Set(state.attemptedKeys);
 
         const orderedTimes = [
@@ -866,11 +881,11 @@
     }
 
     function findPaySubmitButton() {
-        const candidates = document.querySelectorAll('button, input[type="button"], input[type="submit"], a.btn, a');
+        const candidates = document.querySelectorAll('button, input[type="button"], input[type="submit"], a.btn, a, span.btn, div.btn');
         for (const el of candidates) {
             if (el.closest('#gyt-panel') || !isElementVisible(el)) continue;
-            const txt = (el.textContent || el.value || '').trim();
-            if (txt === '결제하기' || txt.includes('결제하기')) {
+            const txt = (el.textContent || el.value || '').replace(/\s+/g, '').trim();
+            if (txt === '결제하기' || txt.includes('결제하기') || txt === '결제진행' || txt.includes('결제요청')) {
                 return el;
             }
         }
@@ -890,16 +905,19 @@
     }
 
     function isOrderCheckoutPage(path) {
+        if (isPaymentCompletePage(path)) return false;
         const lower = path.toLowerCase();
-        const bodyText = document.body?.textContent || '';
         const hasPayBtn = !!findPaySubmitButton();
-        return hasPayBtn && (
-            bodyText.includes('일일예약') ||
+        if (lower.startsWith('/daily') || lower.startsWith('/rsvdaily')) {
+            return hasPayBtn;
+        }
+        const bodyText = (document.body?.textContent || '').replace(/\s+/g, '');
+        return hasPayBtn ||
+            bodyText.includes('결제예정') ||
             bodyText.includes('주문/결제') ||
             bodyText.includes('주문결제') ||
             lower.includes('order') ||
-            lower.includes('checkout')
-        );
+            lower.includes('checkout');
     }
 
     function isPaymentPage(path) {
