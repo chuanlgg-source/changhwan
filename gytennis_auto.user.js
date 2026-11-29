@@ -66,6 +66,8 @@
         phase: 'IDLE', // IDLE | WAITING_OPEN | RESERVING | PAYMENT_WAIT | COMPLETED
         setIndex: 0,
         dayIndex: 0,
+        activeTargetDate: '',
+        lockedDates: [], // 일 1회 제한: 결제하기 진행한 날짜("YYYY-MM-DD")는 재시도 불가
         attemptedKeys: [], // "YYYY-MM-DD|time|court"
         completedCount: 0,
         lastLog: '대기 중',
@@ -571,6 +573,20 @@
     // -------------------------------------------------------------------------
     // 5. 메인 자동화 루프
     // -------------------------------------------------------------------------
+    function lockCurrentTargetDate() {
+        const locked = Array.isArray(state.lockedDates) ? state.lockedDates : [];
+        let targetDate = state.activeTargetDate || '';
+        if (!targetDate) {
+            const m = (document.body?.textContent || '').match(/\b(20\d{2}-\d{2}-\d{2})\b/);
+            if (m) targetDate = m[1];
+        }
+        if (targetDate && !locked.includes(targetDate)) {
+            locked.push(targetDate);
+            state.lockedDates = locked;
+            logMsg(`일 1회 제한 적용: ${targetDate} 재시도 잠금`);
+        }
+    }
+
     async function runAutomationStep() {
         if (!state.running || isNavigating) return;
 
@@ -597,6 +613,7 @@
         // 2) 코트선택/결제예정 상세내역(주문/결제) 화면 -> 결제하기 버튼 클릭 -> 결제창 전환
         if (isOrderCheckoutPage(path)) {
             if (hasActivePaymentGatewayUI()) {
+                lockCurrentTargetDate();
                 state.phase = 'PAYMENT_WAIT';
                 saveState(state);
                 updateUI();
@@ -614,6 +631,7 @@
                         chk.click();
                     }
                 });
+                lockCurrentTargetDate();
                 logMsg('결제예정 상세내역(주문/결제) 화면 감지 -> 결제하기 버튼 클릭!');
                 payBtn.click();
                 state.phase = 'PAYMENT_WAIT';
@@ -630,6 +648,7 @@
 
         // 2-1) 결제창 / 결제 완료 페이지 판별
         if (isPaymentPage(path)) {
+            lockCurrentTargetDate();
             state.phase = 'PAYMENT_WAIT';
             saveState(state);
             updateUI();
@@ -723,6 +742,17 @@
 
         const currentTargetDay = targetDays[state.dayIndex];
         const targetDateStr = getTargetDateStr(currentTargetDay, currentSet.targetMonth);
+        state.activeTargetDate = targetDateStr;
+
+        // 일 1회 이상 예약불가 규칙: 이미 결제하기를 진행한 날짜는 시간대/코트 상관없이 즉시 다음 예정일로 이행
+        if (Array.isArray(state.lockedDates) && state.lockedDates.includes(targetDateStr)) {
+            logMsg(`[세트 ${state.setIndex + 1}] ${targetDateStr} 일 1회 제한(결제진행 완료) -> 다음 예정일 이동`);
+            state.dayIndex += 1;
+            saveState(state);
+            scheduleNextStep(50);
+            return;
+        }
+        saveState(state);
 
         // 6) /daily 페이지에서는 #ensdat / 달력으로 가능수 확인 후 /rsvDaily로 직행
         if (isDailyPage) {
@@ -977,6 +1007,8 @@
         state.running = true;
         state.setIndex = 0;
         state.dayIndex = 0;
+        state.activeTargetDate = '';
+        state.lockedDates = [];
         state.attemptedKeys = [];
         state.phase = 'RESERVING';
         saveState(state);
