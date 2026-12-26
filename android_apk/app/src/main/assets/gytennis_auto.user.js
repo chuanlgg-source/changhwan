@@ -359,13 +359,22 @@
     // 2. 로그인 상태 확인 및 자동 로그인
     // -------------------------------------------------------------------------
     function isLoggedIn() {
-        const loginLink = document.querySelector('.short_contact_list a[href="/Login"], a[href="/Login"]');
-        return !loginLink;
+        if (document.querySelector('a[href*="/Logout" i], a[href*="logout" i]')) {
+            return true;
+        }
+        if (document.querySelector('.short_contact_list a[href*="/Login" i], a[href*="/Login" i]')) {
+            return false;
+        }
+        const cta = document.querySelector('.partcolumn .ct a.btn.btn-gyprime.wtc');
+        if (cta && (cta.textContent || '').includes('로그인')) {
+            return false;
+        }
+        return true;
     }
 
     async function handleLoginPage() {
         if (!config.userId || !config.userPw) {
-            logMsg('아이디/비밀번호가 비어있습니다. PWD.txt를 불러오거나 입력하세요.');
+            logMsg('아이디/비밀번호를 입력하세요.');
             state.running = false;
             saveState(state);
             updateUI();
@@ -636,7 +645,7 @@
         const locked = Array.isArray(state.lockedDates) ? state.lockedDates : [];
         let targetDate = state.activeTargetDate || '';
         if (!targetDate) {
-            const m = (document.body?.textContent || '').match(/\b(20\d{2}-\d{2}-\d{2})\b/);
+            const m = getPageTextWithoutPanel().match(/(20\d{2}-\d{2}-\d{2})/);
             if (m) targetDate = m[1];
         }
         if (targetDate && !locked.includes(targetDate)) {
@@ -716,15 +725,21 @@
         }, 300);
     }
 
+    function getPageTextWithoutPanel() {
+        if (!document.body) return '';
+        const clone = document.body.cloneNode(true);
+        clone.querySelectorAll('#gyt-panel, script, style, noscript').forEach((el) => el.remove());
+        return (clone.textContent || '').replace(/\s+/g, '');
+    }
+
     function isPaymentCompleteText(rawText) {
         const clean = (rawText || '').replace(/\s+/g, '');
         return clean.includes('예약이완료') ||
-            clean.includes('예약완료') ||
+            clean.includes('예약이확정') ||
             clean.includes('결제가완료') ||
-            clean.includes('결제완료') ||
             clean.includes('정상적으로예약') ||
-            clean.includes('예약확정') ||
-            clean.includes('승인완료');
+            clean.includes('주문이완료') ||
+            clean.includes('승인이완료');
     }
 
     async function runAutomationStep() {
@@ -753,8 +768,32 @@
         }
 
         const path = window.location.pathname;
+        const lowerPath = path.toLowerCase();
 
-        // 2) 코트선택/결제예정 상세내역(주문/결제) 화면 -> 결제하기 버튼 클릭 -> 결제창 전환
+        // 2) 로그인 페이지 및 로그인 여부 최우선 확인 (결제 대기 중이 아닐 때)
+        if (lowerPath.startsWith('/login')) {
+            await handleLoginPage();
+            return;
+        }
+
+        if (state.phase !== 'PAYMENT_WAIT' && !isLoggedIn()) {
+            logMsg('로그인 필요 -> 로그인 페이지 이동');
+            window.location.href = '/Login';
+            return;
+        }
+
+        // 정상 로그인 확인 시 '계정저장하기'가 켜져 있으면 핸드폰 내부(localStorage)에 영구 저장
+        if (config.saveCredentials && (config.userId || config.userPw)) {
+            saveConfig(config, true);
+        }
+
+        // 3) 결제 완료 페이지 판별 (반드시 결제 대기 이후 또는 완료 URL에서만 동작)
+        if (isPaymentCompletePage(path)) {
+            proceedAfterPaymentConfirmed();
+            return;
+        }
+
+        // 4) 코트선택/결제예정 상세내역(주문/결제) 화면 -> 결제하기 버튼 클릭 -> 결제창 전환
         if (isOrderCheckoutPage(path)) {
             if (hasActivePaymentGatewayUI()) {
                 lockCurrentTargetDate();
@@ -792,7 +831,7 @@
             return;
         }
 
-        // 2-1) 결제창 / 결제 완료 페이지 판별
+        // 4-1) 결제창 판별
         if (isPaymentPage(path)) {
             lockCurrentTargetDate();
             state.phase = 'PAYMENT_WAIT';
@@ -802,28 +841,6 @@
             notifyUserPayment();
             startPaymentWatcher();
             return;
-        }
-
-        if (isPaymentCompletePage(path)) {
-            proceedAfterPaymentConfirmed();
-            return;
-        }
-
-        // 3) 로그인 확인
-        if (path.toLowerCase().startsWith('/login')) {
-            await handleLoginPage();
-            return;
-        }
-
-        if (!isLoggedIn()) {
-            logMsg('로그인 필요 -> 로그인 페이지 이동');
-            window.location.href = '/Login';
-            return;
-        }
-
-        // 정상 로그인 확인 시 '계정저장하기'가 켜져 있으면 핸드폰 내부(localStorage)에 영구 저장
-        if (config.saveCredentials && (config.userId || config.userPw)) {
-            saveConfig(config, true);
         }
 
         // 4) 오픈 시간 대기 체크 (사전 '자동예약 오픈시간 사용' 체크 시에만 동작)
@@ -1085,31 +1102,44 @@
         if (isPaymentCompletePage(path)) return false;
         const lower = path.toLowerCase();
         const hasPayBtn = !!findPaySubmitButton();
+        if (lower === '/' || lower.startsWith('/login')) return false;
         if (lower.startsWith('/daily') || lower.startsWith('/rsvdaily')) {
             return hasPayBtn;
         }
-        const bodyText = (document.body?.textContent || '').replace(/\s+/g, '');
+        const pageText = getPageTextWithoutPanel();
         return hasPayBtn ||
-            bodyText.includes('결제예정') ||
-            bodyText.includes('주문/결제') ||
-            bodyText.includes('주문결제') ||
+            pageText.includes('결제예정') ||
+            pageText.includes('주문/결제') ||
+            pageText.includes('주문결제') ||
             lower.includes('order') ||
             lower.includes('checkout');
     }
 
     function isPaymentPage(path) {
         const lower = path.toLowerCase();
-        const bodyText = document.body?.textContent || '';
+        if (lower === '/' || lower.startsWith('/login') || lower.startsWith('/daily') || lower.startsWith('/rsvdaily')) {
+            return hasActivePaymentGatewayUI();
+        }
         if (hasActivePaymentGatewayUI()) return true;
-        return (lower.includes('pay') || (bodyText.includes('결제수단') && bodyText.includes('결제금액'))) &&
+        const pageText = getPageTextWithoutPanel();
+        return (lower.includes('pay') || (pageText.includes('결제수단') && pageText.includes('결제금액'))) &&
             !findPaySubmitButton();
     }
 
     function isPaymentCompletePage(path) {
         const lower = path.toLowerCase();
-        const bodyText = document.body?.textContent || '';
-        return lower.includes('complete') || lower.includes('result') ||
-            (isPaymentCompleteText(bodyText) && !hasActivePaymentGatewayUI() && !findPaySubmitButton());
+        // 메인(/), 로그인(/login), 조회(/daily), 예약(/rsvdaily) 화면에서는 절대 완료 화면으로 오인하지 않음
+        if (lower === '/' || lower.startsWith('/login') || lower.startsWith('/daily') || lower.startsWith('/rsvdaily')) {
+            return false;
+        }
+        if (lower.includes('complete') || lower.includes('result')) {
+            return true;
+        }
+        // 결제 대기 상태(PAYMENT_WAIT)일 때만 본문 텍스트(#gyt-panel 제외)로 완료 판정
+        if (state.phase === 'PAYMENT_WAIT' && !hasActivePaymentGatewayUI() && !findPaySubmitButton()) {
+            return isPaymentCompleteText(getPageTextWithoutPanel());
+        }
+        return false;
     }
 
     function startCountdown(openTs) {
