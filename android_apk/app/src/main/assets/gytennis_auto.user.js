@@ -147,6 +147,7 @@
     let state = loadState();
     let countdownTimer = null;
     let actionTimer = null;
+    let paymentWatchTimer = null;
     let isNavigating = false;
 
     window.addEventListener('beforeunload', () => {
@@ -663,6 +664,69 @@
         scheduleNextStep(120);
     }
 
+    function proceedAfterPaymentConfirmed() {
+        if (paymentWatchTimer) {
+            clearInterval(paymentWatchTimer);
+            paymentWatchTimer = null;
+        }
+        lockCurrentTargetDate();
+        state.completedCount += 1;
+        state.activeBookingInfo = '';
+        logMsg(`🎉 예약 확정! (누적 ${state.completedCount}건)`);
+
+        const remainingDays = getAllOrderedTargetDays().filter((d) => {
+            const dStr = getTargetDateStr(d, config.targetMonth);
+            return !(state.lockedDates || []).includes(dStr);
+        });
+
+        if (config.repeatAfterPayment && remainingDays.length > 0) {
+            state.phase = 'RESERVING';
+            state.dayIndex = 0;
+            state.running = true;
+            saveState(state);
+            updateUI();
+            const baseSet = getCurrentTargetSet();
+            window.location.href = `/daily/${baseSet.courtId}`;
+            return;
+        }
+
+        state.running = false;
+        state.phase = 'COMPLETED';
+        saveState(state);
+        updateUI();
+        logMsg('모든 예약 예정일 완료!');
+    }
+
+    function startPaymentWatcher() {
+        if (paymentWatchTimer) clearInterval(paymentWatchTimer);
+        paymentWatchTimer = setInterval(() => {
+            if (!state.running || state.phase !== 'PAYMENT_WAIT') {
+                clearInterval(paymentWatchTimer);
+                paymentWatchTimer = null;
+                return;
+            }
+            const swal = checkAndDismissSwal();
+            if (swal && isPaymentCompleteText(swal)) {
+                proceedAfterPaymentConfirmed();
+                return;
+            }
+            if (isPaymentCompletePage(window.location.pathname)) {
+                proceedAfterPaymentConfirmed();
+            }
+        }, 300);
+    }
+
+    function isPaymentCompleteText(rawText) {
+        const clean = (rawText || '').replace(/\s+/g, '');
+        return clean.includes('예약이완료') ||
+            clean.includes('예약완료') ||
+            clean.includes('결제가완료') ||
+            clean.includes('결제완료') ||
+            clean.includes('정상적으로예약') ||
+            clean.includes('예약확정') ||
+            clean.includes('승인완료');
+    }
+
     async function runAutomationStep() {
         if (!state.running || isNavigating) return;
 
@@ -699,6 +763,7 @@
                 updateUI();
                 logMsg('💳 결제창 전환 완료! 결제를 직접 진행해 주세요.');
                 notifyUserPayment();
+                startPaymentWatcher();
                 return;
             }
             const payBtn = findPaySubmitButton();
@@ -718,6 +783,7 @@
                 saveState(state);
                 updateUI();
                 notifyUserPayment();
+                startPaymentWatcher();
                 return;
             }
             // 결제예정 상세내역 화면인데 버튼이 아직 로딩 중이면 /daily로 튕기지 않고 대기
@@ -734,28 +800,13 @@
             updateUI();
             logMsg('💳 결제창 감지! 결제를 직접 진행해 주세요.');
             notifyUserPayment();
+            startPaymentWatcher();
             return;
         }
 
         if (isPaymentCompletePage(path)) {
-            lockCurrentTargetDate();
-            state.completedCount += 1;
-            logMsg(`🎉 예약 확정! (누적 ${state.completedCount}건)`);
-            if (config.repeatAfterPayment) {
-                state.phase = 'RESERVING';
-                state.dayIndex = 0; // 확정된 날짜가 targetDays에서 제외되었으므로 0번부터 다음 미예약일 진행
-                saveState(state);
-                updateUI();
-                await sleep(1000);
-                window.location.href = '/';
-                return;
-            } else {
-                state.running = false;
-                state.phase = 'COMPLETED';
-                saveState(state);
-                updateUI();
-                return;
-            }
+            proceedAfterPaymentConfirmed();
+            return;
         }
 
         // 3) 로그인 확인
@@ -1058,7 +1109,7 @@
         const lower = path.toLowerCase();
         const bodyText = document.body?.textContent || '';
         return lower.includes('complete') || lower.includes('result') ||
-            (bodyText.includes('예약이 완료') && !isPaymentPage(path));
+            (isPaymentCompleteText(bodyText) && !hasActivePaymentGatewayUI() && !findPaySubmitButton());
     }
 
     function startCountdown(openTs) {
@@ -1367,13 +1418,7 @@
         $('gyt-stop').addEventListener('click', () => stopAutomation(true));
 
         $('gyt-resume-pay').addEventListener('click', () => {
-            lockCurrentTargetDate();
-            state.completedCount += 1;
-            state.dayIndex = 0; // 확정된 날짜가 예약일에서 제외되었으므로 다음 미예약일로 진행
-            state.phase = 'RESERVING';
-            state.running = true;
-            saveState(state);
-            window.location.href = '/';
+            proceedAfterPaymentConfirmed();
         });
 
         updateUI();
