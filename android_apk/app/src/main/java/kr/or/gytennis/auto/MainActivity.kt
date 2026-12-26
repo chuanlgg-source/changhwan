@@ -5,7 +5,9 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.View
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.JsResult
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -14,6 +16,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,6 +26,7 @@ import androidx.appcompat.app.AppCompatActivity
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
+    private lateinit var tvBookingInfo: TextView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private val targetUrl = "https://www.gytennis.or.kr/"
 
@@ -49,8 +53,11 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         webView = findViewById(R.id.webView)
+        tvBookingInfo = findViewById(R.id.tvBookingInfo)
         findViewById<Button>(R.id.btnHome).setOnClickListener { webView.loadUrl(targetUrl) }
         findViewById<Button>(R.id.btnReload).setOnClickListener { webView.reload() }
+
+        webView.addJavascriptInterface(BookingBridge(), "AndroidBridge")
 
         with(webView.settings) {
             javaScriptEnabled = true
@@ -143,6 +150,28 @@ class MainActivity : AppCompatActivity() {
         })
 
         webView.loadUrl(targetUrl)
+    }
+
+    inner class BookingBridge {
+        @JavascriptInterface
+        fun setBookingInfo(info: String) {
+            runOnUiThread {
+                if (info.isBlank()) {
+                    tvBookingInfo.visibility = View.GONE
+                } else {
+                    tvBookingInfo.text = "📌 결제 진행중: $info"
+                    tvBookingInfo.visibility = View.VISIBLE
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun clearBookingInfo() {
+            runOnUiThread {
+                tvBookingInfo.text = ""
+                tvBookingInfo.visibility = View.GONE
+            }
+        }
     }
 
     private fun handleExternalScheme(url: String): Boolean {

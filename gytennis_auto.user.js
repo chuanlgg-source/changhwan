@@ -1481,6 +1481,18 @@
                 bannerEl.style.display = 'none';
             }
         }
+        // Android APK 네이티브 상단 배너 연동 (외부 PG 결제창에서도 항상 표시)
+        try {
+            if (window.AndroidBridge) {
+                if (state.activeBookingInfo && (state.running || state.phase === 'PAYMENT_WAIT')) {
+                    window.AndroidBridge.setBookingInfo(state.activeBookingInfo);
+                } else {
+                    window.AndroidBridge.clearBookingInfo();
+                }
+            }
+        } catch {
+            // 일반 브라우저 환경 무시
+        }
     }
 
     // 초기화
