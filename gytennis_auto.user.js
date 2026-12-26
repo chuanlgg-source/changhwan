@@ -43,10 +43,11 @@
         courtId: '1',
         targetMonth: '',
         targetDays: '1, 2, 3',
-        timePriorities: '06:00, 08:00, 10:00',
+        timePriorities: '08:00',
         courtPriorities: '1, 2, 3, 4',
+        customDayRules: [], // [{ day: '12', times: '10:00', courts: '3, 4' }]
         fallbackOtherCourts: true,
-        fallbackOtherTimes: true,
+        fallbackOtherTimes: false,
         repeatAfterPayment: true,
         retryIntervalMs: 350,
     };
@@ -56,6 +57,7 @@
         phase: 'IDLE', // IDLE | WAITING_OPEN | RESERVING | PAYMENT_WAIT | COMPLETED
         dayIndex: 0,
         activeTargetDate: '',
+        activeBookingInfo: '',
         lockedDates: [], // 일 1회 제한: 결제하기 진행한 날짜("YYYY-MM-DD")는 재시도 불가
         attemptedKeys: [], // "YYYY-MM-DD|time|court"
         completedCount: 0,
@@ -74,16 +76,17 @@
                     if (!parsed.courtId) parsed.courtId = first.courtId || '1';
                     if (!parsed.targetMonth) parsed.targetMonth = first.targetMonth || getDefaultTargetMonth();
                     if (!parsed.targetDays) parsed.targetDays = first.targetDays || '1, 2, 3';
-                    if (!parsed.timePriorities) parsed.timePriorities = first.timePriorities || '06:00, 08:00, 10:00';
+                    if (!parsed.timePriorities) parsed.timePriorities = first.timePriorities || '08:00';
                     if (!parsed.courtPriorities) parsed.courtPriorities = first.courtPriorities || '1, 2, 3, 4';
                 }
                 delete parsed.targetSets;
                 delete parsed.activeEditSet;
             }
+            if (!Array.isArray(parsed.customDayRules)) parsed.customDayRules = [];
             if (!parsed.targetMonth) parsed.targetMonth = getDefaultTargetMonth();
-            // 기본 규칙 수용: 다른코트 순차 / 다른시간 순차 / 결제 후 반복
+            // 기본 규칙: 다른코트 순차 허용, 지정시간 외 타시간 예약 절대 금지, 결제 후 반복
             parsed.fallbackOtherCourts = true;
-            parsed.fallbackOtherTimes = true;
+            parsed.fallbackOtherTimes = false;
             parsed.repeatAfterPayment = true;
 
             // 세션 임시 계정 정보 병합 (로그인 진행 중 유지용)
@@ -228,9 +231,65 @@
             courtId: config.courtId || '1',
             targetMonth: config.targetMonth || getDefaultTargetMonth(),
             targetDays: config.targetDays || '',
-            timePriorities: config.timePriorities || '06:00, 08:00, 10:00',
+            timePriorities: config.timePriorities || '08:00',
             courtPriorities: config.courtPriorities || '1, 2, 3, 4',
         };
+    }
+
+    function getAllOrderedTargetDays() {
+        const baseDays = parseList(config.targetDays).map(Number).filter((n) => n >= 1 && n <= 31);
+        const customDays = (config.customDayRules || [])
+            .map((r) => Number(r.day))
+            .filter((n) => n >= 1 && n <= 31);
+        const seen = new Set();
+        const result = [];
+        [...baseDays, ...customDays].forEach((d) => {
+            if (!seen.has(d)) {
+                seen.add(d);
+                result.push(d);
+            }
+        });
+        return result;
+    }
+
+    function getSetForDay(dayNum) {
+        const base = getCurrentTargetSet();
+        const rule = (config.customDayRules || []).find((r) => Number(r.day) === Number(dayNum));
+        if (!rule) return base;
+        return {
+            ...base,
+            timePriorities: (rule.times || '').trim() || base.timePriorities,
+            courtPriorities: (rule.courts || '').trim() || base.courtPriorities,
+            isCustom: true,
+        };
+    }
+
+    function removeDateFromTargetDays(dateStr) {
+        if (!dateStr) return false;
+        const m = dateStr.match(/\d{4}-\d{2}-(\d{1,2})/);
+        if (!m) return false;
+        const dayNum = Number(m[1]);
+        const beforeDays = parseList(config.targetDays).map(Number).filter((n) => n >= 1 && n <= 31);
+        const idxInBase = beforeDays.indexOf(dayNum);
+        let removed = false;
+
+        if (idxInBase !== -1) {
+            const filtered = beforeDays.filter((d) => d !== dayNum);
+            config.targetDays = filtered.join(', ');
+            removed = true;
+        }
+        if (Array.isArray(config.customDayRules) && config.customDayRules.some((r) => Number(r.day) === dayNum)) {
+            config.customDayRules = config.customDayRules.filter((r) => Number(r.day) !== dayNum);
+            removed = true;
+        }
+        if (removed) {
+            saveConfig(config, false);
+            const daysInput = document.getElementById('gyt-days');
+            if (daysInput) daysInput.value = config.targetDays;
+            if (typeof window.__gytRenderCustomRules === 'function') window.__gytRenderCustomRules();
+            logMsg(`확정/진행 완료 일자(${dayNum}일) 예약일 목록에서 자동 제외됨`);
+        }
+        return removed;
     }
 
     // -------------------------------------------------------------------------
@@ -582,7 +641,8 @@
         if (targetDate && !locked.includes(targetDate)) {
             locked.push(targetDate);
             state.lockedDates = locked;
-            logMsg(`일 1회 제한 적용: ${targetDate} 재시도 잠금`);
+            removeDateFromTargetDays(targetDate);
+            logMsg(`일 1회 제한 적용: ${targetDate} 확정/진행 제외`);
         }
     }
 
@@ -678,11 +738,12 @@
         }
 
         if (isPaymentCompletePage(path)) {
+            lockCurrentTargetDate();
             state.completedCount += 1;
-            logMsg(`🎉 예약 완료! (누적 ${state.completedCount}건)`);
+            logMsg(`🎉 예약 확정! (누적 ${state.completedCount}건)`);
             if (config.repeatAfterPayment) {
                 state.phase = 'RESERVING';
-                state.dayIndex += 1;
+                state.dayIndex = 0; // 확정된 날짜가 targetDays에서 제외되었으므로 0번부터 다음 미예약일 진행
                 saveState(state);
                 updateUI();
                 await sleep(1000);
@@ -727,13 +788,17 @@
             }
         }
 
-        const currentSet = getCurrentTargetSet();
-        const targetDays = parseList(currentSet.targetDays).map(Number).filter((n) => n >= 1 && n <= 31);
+        const baseSet = getCurrentTargetSet();
+        const targetDays = getAllOrderedTargetDays();
         if (targetDays.length === 0 || state.dayIndex >= targetDays.length) {
             logMsg('모든 목표 일자 예약을 시도했습니다.');
             stopAutomation(false);
             return;
         }
+
+        const currentTargetDay = targetDays[state.dayIndex];
+        const currentSet = getSetForDay(currentTargetDay);
+        const targetDateStr = getTargetDateStr(currentTargetDay, currentSet.targetMonth);
 
         // 5) /daily 또는 /rsvDaily 진입 확인
         const isDailyPage = path.startsWith('/daily');
@@ -742,18 +807,19 @@
         if (!isDailyPage && !isRsvPage) {
             state.phase = 'RESERVING';
             saveState(state);
-            logMsg(`코트예약 이동: /daily/${currentSet.courtId}`);
-            window.location.href = `/daily/${currentSet.courtId}`;
+            logMsg(`코트예약 이동: /daily/${baseSet.courtId}`);
+            window.location.href = `/daily/${baseSet.courtId}`;
             return;
         }
 
         state.phase = 'RESERVING';
+        state.activeTargetDate = targetDateStr;
+        const cName = COURTS.find((c) => c.id === String(currentSet.courtId))?.name || `코트${currentSet.courtId}`;
+        if (!state.activeBookingInfo || !state.activeBookingInfo.includes(targetDateStr)) {
+            state.activeBookingInfo = `${cName} | ${targetDateStr} | ${currentSet.timePriorities}`;
+        }
         saveState(state);
         updateUI();
-
-        const currentTargetDay = targetDays[state.dayIndex];
-        const targetDateStr = getTargetDateStr(currentTargetDay, currentSet.targetMonth);
-        state.activeTargetDate = targetDateStr;
 
         // 일 1회 이상 예약불가 규칙: 이미 결제하기를 진행한 날짜는 시간대/코트 상관없이 즉시 다음 예정일로 이행
         if (Array.isArray(state.lockedDates) && state.lockedDates.includes(targetDateStr)) {
@@ -824,10 +890,13 @@
             return;
         }
 
-        // 시도 이력 기록
+        // 시도 이력 기록 및 상단 현재 진행 예약 정보 업데이트
         const attemptKey = `${targetDateStr}|${chosenSlot.timeKey}|${chosenSlot.courtNo}`;
         state.attemptedKeys.push(attemptKey);
+        const courtName = COURTS.find((c) => c.id === String(currentSet.courtId))?.name || `코트${currentSet.courtId}`;
+        state.activeBookingInfo = `${courtName} · ${targetDateStr} · ${chosenSlot.timeKey} · ${chosenSlot.courtNo}번 코트`;
         saveState(state);
+        updateUI();
 
         logMsg(`슬롯 선택: ${targetDateStr} ${chosenSlot.timeKey} ${chosenSlot.courtNo}번 코트`);
         chosenSlot.clickTarget.click();
@@ -904,10 +973,8 @@
         const courtPrefs = parseList(currentSet.courtPriorities).map(normalizeCourtNo).filter(Boolean);
         const attempted = new Set(state.attemptedKeys);
 
-        const orderedTimes = [
-            ...timePrefs,
-            ...(config.fallbackOtherTimes ? ALL_TIME_SLOTS.filter((t) => !timePrefs.includes(t)) : []),
-        ];
+        // 반드시 사용자가 지정한 예약 시간(④ 예약 시)만 시도 (타시간 절대 예약 금지)
+        const orderedTimes = timePrefs;
 
         for (const tKey of orderedTimes) {
             const row = grid.slots.find((s) => s.timeKey === tKey);
@@ -1027,6 +1094,7 @@
         state.running = true;
         state.dayIndex = 0;
         state.activeTargetDate = '';
+        state.activeBookingInfo = '';
         state.lockedDates = [];
         state.attemptedKeys = [];
         state.phase = 'RESERVING';
@@ -1038,6 +1106,7 @@
     function stopAutomation(goHome = false) {
         state.running = false;
         state.phase = 'IDLE';
+        state.activeBookingInfo = '';
         if (countdownTimer) clearInterval(countdownTimer);
         if (actionTimer) clearTimeout(actionTimer);
         logMsg('중지됨');
@@ -1057,57 +1126,66 @@
         style.textContent = `
             #gyt-panel {
                 position: fixed; right: 8px; bottom: 8px; z-index: 2147483647;
-                width: 356px; max-width: calc(100vw - 16px); max-height: 58vh;
-                background: #121416; color: #e2e2e5; border: 1px solid #2d3139;
+                width: 360px; max-width: calc(100vw - 16px); max-height: 62vh;
+                background: #14171a; color: #f1f5f9; border: 1px solid #334155;
                 border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,0.65);
-                font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
                 font-size: 11px; overflow: hidden; display: flex; flex-direction: column;
             }
-            #gyt-panel.minimized { width: auto; }
+            #gyt-panel.minimized { width: auto; max-width: calc(100vw - 16px); }
             #gyt-panel.minimized #gyt-body { display: none; }
             #gyt-header {
                 display: flex; align-items: center; justify-content: space-between;
-                padding: 6px 10px; background: #1a1c1e; border-bottom: 1px solid #2d3139;
-                font-weight: 800; letter-spacing: -0.02em; gap: 6px;
+                padding: 7px 10px; background: #0f172a; border-bottom: 1px solid #334155;
+                font-weight: 800; font-size: 12px; gap: 6px;
+            }
+            #gyt-active-banner {
+                display: none; padding: 5px 10px; background: #fef3c7; color: #78350f;
+                border-bottom: 1px solid #fcd34d; font-size: 11px; font-weight: 800;
+                line-height: 1.3; word-break: keep-all;
             }
             #gyt-body {
                 padding: 7px 8px; overflow-y: auto; display: flex; flex-direction: column; gap: 5px;
-                background: #121416;
+                background: #14171a;
             }
             .gyt-card-dark {
-                background: #1a1c1e; border: 1px solid #2d3139; border-radius: 7px;
-                padding: 5px 7px; display: flex; flex-direction: column; gap: 4px;
+                background: #1e293b; border: 1px solid #334155; border-radius: 7px;
+                padding: 5px 7px; display: flex; flex-direction: column; gap: 5px;
             }
             .gyt-card-ivory {
-                background: #faf9f6; color: #111315; border: 1px solid #e2e0d8; border-radius: 7px;
+                background: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 7px;
                 padding: 6px 7px; display: flex; flex-direction: column; gap: 5px;
             }
             .gyt-row { display: flex; gap: 5px; align-items: center; }
             .gyt-col { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
-            .gyt-label { font-size: 10px; font-weight: 700; color: #bbcabf; letter-spacing: 0.01em; }
-            .gyt-card-ivory .gyt-label { color: #3c4a42; }
+            .gyt-label { font-size: 10px; font-weight: 800; color: #cbd5e1; }
+            .gyt-card-ivory .gyt-label { color: #1e293b; }
             #gyt-panel input[type="text"], #gyt-panel input[type="password"],
             #gyt-panel input[type="datetime-local"], #gyt-panel input[type="month"], #gyt-panel select {
                 width: 100%; box-sizing: border-box; padding: 4px 6px;
-                background: #0c0e10; color: #faf9f6; border: 1px solid #3c4a42;
+                background: #0f172a; color: #f8fafc; border: 1px solid #475569;
                 border-radius: 5px; font-size: 11px; font-weight: 600;
             }
             .gyt-card-ivory input[type="text"], .gyt-card-ivory input[type="password"],
             .gyt-card-ivory input[type="month"], .gyt-card-ivory select {
-                background: #ffffff; color: #111315; border: 1px solid #c9c7be;
+                background: #f8fafc; color: #0f172a; border: 1px solid #94a3b8;
+            }
+            .gyt-custom-row {
+                display: flex; gap: 4px; align-items: center; background: #f1f5f9;
+                padding: 4px; border-radius: 5px; border: 1px solid #cbd5e1;
             }
             .gyt-btn {
-                padding: 5px 8px; border: 1px solid transparent; border-radius: 6px; cursor: pointer;
-                font-weight: 800; font-size: 11px; letter-spacing: -0.01em;
+                padding: 6px 8px; border: 1px solid transparent; border-radius: 6px; cursor: pointer;
+                font-weight: 800; font-size: 11px;
             }
-            .gyt-btn-volt { background: #a3e635; color: #111315; border-color: #83c300; }
-            .gyt-btn-danger { background: #1a1c1e; color: #ffb4ab; border-color: #93000a; }
-            .gyt-btn-secondary { background: #282a2c; color: #e2e2e5; border-color: #3c4a42; }
-            .gyt-btn-warn { background: #10b981; color: #002113; border-color: #4edea3; }
+            .gyt-btn-volt { background: #a3e635; color: #0f172a; border-color: #65a30d; }
+            .gyt-btn-danger { background: #dc2626; color: #ffffff; border-color: #991b1b; }
+            .gyt-btn-secondary { background: #334155; color: #f8fafc; border-color: #475569; }
+            .gyt-btn-warn { background: #10b981; color: #022c22; border-color: #34d399; }
             #gyt-log {
-                background: #0c0e10; border: 1px solid #2d3139; border-radius: 5px;
-                padding: 4px 7px; font-family: "JetBrains Mono", monospace; font-variant-numeric: tabular-nums;
-                font-size: 10px; color: #4edea3; word-break: break-all; line-height: 1.3;
+                background: #090d16; border: 1px solid #334155; border-radius: 5px;
+                padding: 5px 7px; font-family: monospace; font-size: 10px;
+                color: #34d399; word-break: break-all; line-height: 1.35;
             }
         `;
         document.head.appendChild(style);
@@ -1118,12 +1196,13 @@
 
         panel.innerHTML = `
             <div id="gyt-header">
-                <span style="color:#faf9f6;">🎾 <span style="color:#a3e635;">SAGA</span> 고양테니스</span>
+                <span style="color:#f8fafc;">🎾 <span style="color:#a3e635;">고양테니스 자동예약</span></span>
                 <div class="gyt-row">
-                    <span id="gyt-badge" style="font-family:monospace;font-size:10px;font-weight:700;padding:1px 7px;border-radius:99px;background:#0f766e;color:#4edea3;">대기</span>
+                    <span id="gyt-badge" style="font-family:monospace;font-size:10px;font-weight:800;padding:2px 7px;border-radius:99px;background:#0f766e;color:#4edea3;">대기</span>
                     <button id="gyt-toggle-min" class="gyt-btn gyt-btn-secondary" style="padding:1px 7px;">_</button>
                 </div>
             </div>
+            <div id="gyt-active-banner"></div>
             <div id="gyt-body">
                 <div class="gyt-card-dark">
                     <div class="gyt-row">
@@ -1145,30 +1224,32 @@
                 <div class="gyt-card-ivory">
                     <div class="gyt-row">
                         <div class="gyt-col">
-                            <span class="gyt-label">1) 코트명</span>
+                            <span class="gyt-label">① 코트명</span>
                             <select id="gyt-court">
                                 ${COURTS.map((c) => `<option value="${c.id}">${c.name}</option>`).join('')}
                             </select>
                         </div>
                         <div class="gyt-col">
-                            <span class="gyt-label">2) 예약 월</span>
+                            <span class="gyt-label">② 예약 월</span>
                             <input id="gyt-month" type="month">
                         </div>
                     </div>
                     <div class="gyt-row">
                         <div class="gyt-col" style="flex:1.1;">
-                            <span class="gyt-label">3) 예약 일</span>
+                            <span class="gyt-label">③ 예약 일</span>
                             <input id="gyt-days" type="text" placeholder="5, 6, 12">
                         </div>
-                        <div class="gyt-col" style="flex:1.2;">
-                            <span class="gyt-label">4) 예약 시</span>
-                            <input id="gyt-times" type="text" placeholder="06:00, 08:00">
+                        <div class="gyt-col" style="flex:1.1;">
+                            <span class="gyt-label">④ 예약 시 (지정만)</span>
+                            <input id="gyt-times" type="text" placeholder="08:00">
                         </div>
                         <div class="gyt-col" style="flex:0.8;">
-                            <span class="gyt-label">5) 코트번호</span>
+                            <span class="gyt-label">⑤ 코트번호</span>
                             <input id="gyt-courts" type="text" placeholder="1, 2, 3">
                         </div>
                     </div>
+                    <div id="gyt-custom-rules" style="display:flex;flex-direction:column;gap:4px;"></div>
+                    <button id="gyt-add-custom" type="button" class="gyt-btn" style="background:#e2e8f0;color:#0f172a;border:1px solid #94a3b8;padding:3px 6px;font-size:10px;">+ 특정일 별도조건 추가 (③일·④시·⑤코트)</button>
                 </div>
 
                 <div id="gyt-log">${state.lastLog}</div>
@@ -1193,6 +1274,42 @@
             }
         };
 
+        const renderCustomRules = () => {
+            const wrap = $('gyt-custom-rules');
+            if (!wrap) return;
+            const rules = Array.isArray(config.customDayRules) ? config.customDayRules : [];
+            wrap.innerHTML = rules.map((r, idx) => `
+                <div class="gyt-custom-row" data-idx="${idx}">
+                    <input class="gyt-cr-day" type="text" value="${r.day || ''}" placeholder="③일" style="flex:0.7;">
+                    <input class="gyt-cr-time" type="text" value="${r.times || ''}" placeholder="④시(예:10)" style="flex:1.2;">
+                    <input class="gyt-cr-court" type="text" value="${r.courts || ''}" placeholder="⑤코트(예:2,3)" style="flex:1;">
+                    <button type="button" class="gyt-cr-del gyt-btn" style="background:#ef4444;color:#fff;padding:3px 6px;font-size:10px;">✕</button>
+                </div>
+            `).join('');
+
+            wrap.querySelectorAll('.gyt-custom-row').forEach((rowEl) => {
+                const idx = Number(rowEl.dataset.idx);
+                const syncRow = () => {
+                    config.customDayRules[idx] = {
+                        day: rowEl.querySelector('.gyt-cr-day').value.trim(),
+                        times: rowEl.querySelector('.gyt-cr-time').value.trim(),
+                        courts: rowEl.querySelector('.gyt-cr-court').value.trim(),
+                    };
+                    saveConfig(config, false);
+                };
+                rowEl.querySelectorAll('input').forEach((inp) => {
+                    inp.addEventListener('input', syncRow);
+                    inp.addEventListener('change', syncRow);
+                });
+                rowEl.querySelector('.gyt-cr-del').addEventListener('click', () => {
+                    config.customDayRules.splice(idx, 1);
+                    saveConfig(config, false);
+                    renderCustomRules();
+                });
+            });
+        };
+        window.__gytRenderCustomRules = renderCustomRules;
+
         $('gyt-id').value = config.userId;
         $('gyt-pw').value = config.userPw;
         $('gyt-save-cred').checked = !!config.saveCredentials;
@@ -1202,8 +1319,9 @@
         $('gyt-court').value = config.courtId || '1';
         $('gyt-month').value = config.targetMonth || getDefaultTargetMonth();
         $('gyt-days').value = config.targetDays || '';
-        $('gyt-times').value = config.timePriorities || '06:00, 08:00, 10:00';
+        $('gyt-times').value = config.timePriorities || '08:00';
         $('gyt-courts').value = config.courtPriorities || '1, 2, 3, 4';
+        renderCustomRules();
 
         const syncConfigFromInputs = () => {
             config.userId = $('gyt-id').value.trim();
@@ -1218,7 +1336,7 @@
             config.timePriorities = $('gyt-times').value;
             config.courtPriorities = $('gyt-courts').value;
             config.fallbackOtherCourts = true;
-            config.fallbackOtherTimes = true;
+            config.fallbackOtherTimes = false;
             config.repeatAfterPayment = true;
             saveConfig(config, false);
         };
@@ -1226,6 +1344,13 @@
         ['gyt-id', 'gyt-pw', 'gyt-save-cred', 'gyt-use-open-timer', 'gyt-court', 'gyt-month', 'gyt-open-dt', 'gyt-days', 'gyt-times', 'gyt-courts'].forEach((id) => {
             $(id).addEventListener('change', syncConfigFromInputs);
             $(id).addEventListener('input', syncConfigFromInputs);
+        });
+
+        $('gyt-add-custom').addEventListener('click', () => {
+            if (!Array.isArray(config.customDayRules)) config.customDayRules = [];
+            config.customDayRules.push({ day: '', times: '', courts: '' });
+            saveConfig(config, false);
+            renderCustomRules();
         });
 
         $('gyt-toggle-min').addEventListener('click', () => {
@@ -1242,8 +1367,9 @@
         $('gyt-stop').addEventListener('click', () => stopAutomation(true));
 
         $('gyt-resume-pay').addEventListener('click', () => {
+            lockCurrentTargetDate();
             state.completedCount += 1;
-            state.dayIndex += 1;
+            state.dayIndex = 0; // 확정된 날짜가 예약일에서 제외되었으므로 다음 미예약일로 진행
             state.phase = 'RESERVING';
             state.running = true;
             saveState(state);
@@ -1257,20 +1383,29 @@
         const badge = document.getElementById('gyt-badge');
         const resumeBtn = document.getElementById('gyt-resume-pay');
         const logEl = document.getElementById('gyt-log');
+        const bannerEl = document.getElementById('gyt-active-banner');
         if (!badge) return;
 
         const phaseLabels = {
-            IDLE: ['대기', '#374151'],
+            IDLE: ['대기', '#334155'],
             WAITING_OPEN: ['오픈대기', '#2563eb'],
             RESERVING: ['예약진행', '#059669'],
             PAYMENT_WAIT: ['결제대기', '#d97706'],
             COMPLETED: ['완료', '#7c3aed'],
         };
-        const [label, color] = phaseLabels[state.phase] || ['대기', '#374151'];
+        const [label, color] = phaseLabels[state.phase] || ['대기', '#334155'];
         badge.textContent = label;
         badge.style.background = color;
         if (resumeBtn) resumeBtn.style.display = state.phase === 'PAYMENT_WAIT' ? 'block' : 'none';
         if (logEl) logEl.textContent = state.lastLog;
+        if (bannerEl) {
+            if (state.activeBookingInfo && (state.running || state.phase === 'PAYMENT_WAIT')) {
+                bannerEl.style.display = 'block';
+                bannerEl.textContent = `📌 진행중: ${state.activeBookingInfo}`;
+            } else {
+                bannerEl.style.display = 'none';
+            }
+        }
     }
 
     // 초기화
